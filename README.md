@@ -1,6 +1,6 @@
 # dsh-terminal-workbench
 
-**版本：`v0.13.18`** ｜ **平台：DSH Web（浏览器端）** ｜ **Node.js ≥ 20**
+**版本：`v0.13.19`** ｜ **平台：DSH Web（浏览器端）** ｜ **Node.js ≥ 20**
 
 > **适用范围**：本插件面向 **DeepSeek Harness Web**——用 `dsh <profile> --port 3080`
 > 启动后，在浏览器打开 `http://127.0.0.1:3080` 使用。宿主侧跑在 Node.js 上，
@@ -125,6 +125,11 @@
 - **传输健壮性与大目录**（v0.13.18）：SSH 连接加 keepalive，空闲 NAT 断链后
   不再挂到内核超时；临时文件名加随机后缀，同毫秒并发写不撞名；大目录首屏
   只渲染 300 条、滚动追加；目录/读文件请求带 30 秒超时与取消，上传可中途取消。
+- **目录传输与完整性校验**（v0.13.19）：支持整目录上传（保留相对层级）与目录
+  打包下载（tar.gz）；上传 / 下载对 ≤6MB 文件做端到端 SHA-256 校验，大文件显示
+  远端摘要；服务端分页把单目录上限提到 20000 条；上传失败按错误类型自动重试
+  2 次（网络 / 超时 / I/O / 校验失败），409/403 不重试。文件面板的纯逻辑下沉到
+  `src/core/fs-*`，宿主与浏览器共用同一份路径、分页、错误分类与校验实现。
 - **展现方式**：适应 / 铺满切换、双击画面或按钮全屏（原生全屏不可用时自动退到窗口内全屏）、保存当前画面、
   分辨率与播放模式角标、暂停 / 重连；适应 / 铺满按相机书签记住。
 - 口令只在建立会话的请求体里，会话 id 随机、内存态、30 分钟 TTL，
@@ -280,8 +285,16 @@ ssh 标签连上后，右上角出现「文件」按钮，点开是右侧抽屉�
 - 新建目录、上一级、刷新都在顶部一行。
 - **上传 / 下载**：上传按队列逐个传（不并行），同名先确认再传，传输中可随时
   「取消上传」；下载走浏览器原生另存，服务端流式回传，不落盘缓存。
-- 目录条目多时首屏只渲染 300 条，滚动到底自动追加，底部另有「显示更多」按钮，
-  2000 条的大目录也不会一次铺满 DOM。
+- **整目录传输**（v0.13.19）：顶部「上传目录」按 `webkitRelativePath` 保留层级，
+  先串行建目录再串行传文件；目录行悬停出现「打包下载」，宿主实时打成 `tar.gz`
+  流式回传，不落临时归档文件。
+- **SHA-256 校验**：≤6MB 的文件上传时带本地摘要、宿主边收边算并拒绝不一致的
+  发布；下载时先读成 Blob、本地算摘要与宿主 `/hash` 比对，一致才保存。
+  大文件走直链，面板显示远端摘要前 12 位供人工核对。
+- **失败自动重试**：网络中断 / 超时 / 远端 I/O / 校验失败按指数退避重试 2 次；
+  权限、冲突、参数类错误不重试，直接显示原因。
+- 目录条目多时首屏只渲染 300 条，滚动到底自动追加；分页由宿主完成，单目录最多
+  20000 条，底部「显示更多」同时显示已加载 / 总数。
 - 所有写操作完成后**自动刷新列表**，不需要手动再点一次。
 
 几条刻意的取舍：
@@ -295,7 +308,8 @@ ssh 标签连上后，右上角出现「文件」按钮，点开是右侧抽屉�
 | 保存带版本守卫 | 面板开着的时候你在终端里 `vim` 改过同一个文件，面板保存会明确失败，而不是静默覆盖你的改动 |
 
 前端拿不到 `ctx.fs`（那是宿主侧对象），所以面板走 HTTP 回到宿主执行：
-`/__dsh-terminal-workbench/fs/{remotes,list,read,write,mkdir,move,copy,remove,upload,download}`。
+`/__dsh-terminal-workbench/fs/{remotes,list,read,write,mkdir,move,copy,remove,upload,download,hash}`。
+`download` 带 `archive=1` 时输出目录 tar.gz，`upload` 可带 `sha256=` 做写入前校验。
 **路径只在宿主侧解析**，前端传的是完整地址 —— 浏览器的 `../..` 逃不出远端语义，
 写权限也留在宿主侧（前端直操文件系统意味着任何 XSS 都能读写远端）。
 
@@ -447,13 +461,14 @@ dsh plugin --profile <profile> add "file:$(pwd)/dsh-terminal-workbench-<version>
 ```text
 .
 ├── lib/                    # 宿主侧（Node.js，DSH Web 服务端）
-├── src/                    # 前端构建源（xterm 渲染）
+├── src/                    # 前端构建源（xterm 渲染 + 文件面板）
+│   └── core/               # 宿主与浏览器共用的纯逻辑（零依赖）
 ├── verify/                 # 回归测试（node verify/run-all.mjs）
 ├── locale/                 # 中英文文案
 ├── client.js               # 浏览器半侧入口（DSH Web）
 ├── client.terminal.js      # xterm 渲染 chunk（构建产物）
-├── client.fs-panel.js      # 文件面板 chunk（按需加载）
-├── build.mjs               # esbuild 构建脚本
+├── client.fs-panel.js      # 文件面板 chunk（构建产物，按需加载）
+├── build.mjs               # esbuild 构建脚本（一次构建两个 chunk）
 ├── cordis.patch.yml        # DSH bundle 补丁
 ├── icon.svg                # 插件图标
 ├── package.json
@@ -480,9 +495,16 @@ dsh plugin --profile <profile> add "file:$(pwd)/dsh-terminal-workbench-<version>
 | `lib/go2rtc-player.js` | go2rtc VideoRTC 播放器（MIT，vendored；MSE 播放与断线重连） |
 | `client.js` | 浏览器半侧：三栏布局、终端编排、设置、书签、文件面板入口 |
 | `src/terminal.js` | xterm 渲染源码（构建入口） |
-| `build.mjs` | esbuild 构建脚本：产物 + `client.js` 缓存标记 |
+| `src/fs-panel.js` | 文件面板源码（构建入口） |
+| `src/core/fs-path.js` | POSIX 路径、远端地址、上传名/相对路径校验 |
+| `src/core/fs-format.js` | 大小/数量格式化、稳定排序、图标 |
+| `src/core/fs-errors.js` | 错误码表、分类、HTTP 状态与重试判定 |
+| `src/core/fs-transfer.js` | 上传计划、分页窗口、退避重试 |
+| `src/core/fs-checksum.js` | 浏览器端增量 SHA-256 |
+| `src/core/fs-tar.js` | ustar + pax tar 编码（目录打包下载） |
+| `build.mjs` | esbuild 构建脚本：两个 chunk + `client.js` 双哈希缓存标记 |
 | `client.terminal.js` | xterm 渲染 chunk（构建产物，勿手改） |
-| `client.fs-panel.js` | 文件面板 chunk（按需下载） |
+| `client.fs-panel.js` | 文件面板 chunk（构建产物，勿手改） |
 
 回归入口只有一条：
 
@@ -490,7 +512,7 @@ dsh plugin --profile <profile> add "file:$(pwd)/dsh-terminal-workbench-<version>
 npm test          # 等价于 node verify/run-all.mjs
 ```
 
-当前基线：**语法 14/14，测试 29 个文件 / 475 项全绿**。
+当前基线：**语法 25/25，测试 30 个文件 / 544 项全绿**。
 
 | 测试 | 项数 | 覆盖 |
 |---|---:|---|
@@ -503,17 +525,18 @@ npm test          # 等价于 node verify/run-all.mjs
 | `camera-api-test.mjs` | 40 | 相机代理会话、RTSP 地址编码、品牌路径探测与自动纠正、H.265→H.264 编码探测与自动切换、同连接 Digest 认证、go2rtc 流复用/引用计数、tmpfs 临时目录、播放器缓存与 gzip、低延迟缓冲、Digest/Basic、MJPEG/快照、错误路径 |
 | `camera-ws-proxy-test.mjs` | 6 | 同源 WebSocket 代理：Upgrade 透传、Origin 拒绝、非法流名、go2rtc 未运行、registerUpgrade 精确路径、旧 webServer 跳过 |
 | `client-blocks-test.cjs` | 15 | 前端命令块解析与跳转 |
-| `client-fs-panel-test.cjs` | 27 | chunk 装载契约、面板纯函数、增量渲染、超时/取消；SSH 契约需 `TWB_E2E=1` |
+| `client-fs-panel-test.cjs` | 31 | chunk 装载契约、面板纯函数、增量渲染、分页/校验 API、超时/取消；SSH 契约需 `TWB_E2E=1` |
 | `client-p1-test.cjs` | 11 | IPv6 转发解析、askpass 并发隔离 |
 | `client-terminal-access-test.cjs` | 10 | 访问角标映射、终端身份解析、快照隔离、无授权/撤销入口 |
 | `forward-parse-test.mjs` | 31 | 转发规格、跳板链、管理器边界 |
 | `fullscreen-layout-test.cjs` | 15 | 右栏全屏网格（左右归零、中列吃满、脏值不触发）、退出复原、DOM 接线与宿主面板宽度 |
-| `fs-api-test.mjs` | 11 | 文件面板 HTTP 契约 |
-| `fs-transfer-test.mjs` | 6 | 上传/下载路由：二进制体、409 覆盖、`../` 文件名拒绝 |
+| `fs-api-test.mjs` | 16 | 文件面板 HTTP 契约、分页/缓存/404、错误码映射 |
+| `fs-core-test.mjs` | 36 | 路径/格式化/错误分类/上传计划/分页/退避/SHA-256/tar 纯逻辑 |
+| `fs-transfer-test.mjs` | 12 | 上传/下载路由：二进制体、409 覆盖、`../` 拒绝、SHA-256、目录归档 |
 | `host-tools-contract-test.mjs` | 20 | 宿主工具注册、参数路由、审批分支 |
 | `remote-fs-options-test.mjs` | 6 | SSH 保活参数、密码/私钥认证、临时文件名唯一性 |
 | `remote-fs-path-test.mjs` | 16 | 远端 POSIX 路径归一化 |
-| `sftp-stream-test.mjs` | 10 | 假 SFTP 真实链路：流式读写、原子发布、源流中断清理 |
+| `sftp-stream-test.mjs` | 18 | 假 SFTP 真实链路：流式读写、原子发布、源流中断清理、SHA-256 校验、归档解包与符号链接跳过 |
 | `rescue-patch-test.mjs` | 11 | 启动自救补丁改写：只启用 ui-layout、必须禁用本插件 |
 | `sftp-bookmark-test.mjs` | 15 | 书签名当别名（中文/`+`/空格）、`/fs/connect` 登记、密码不回传、面板接线 |
 | `ssh-stability-test.cjs` | 40 | 保活参数、自动重连退避、认证失败不重试、书签指纹、相机前缀持久化、刷新后标题回退到书签名、tabId 重分配后按稳定内容地址恢复、手输 ssh 解析与 rawCommand 重连、断线文本识别、屏幕兜底（强断线 + 空提示符 / 折行提示符 / 裸 Broken pipe 与旧输出不误判）、恢复/onWriteParsed 接线 |
@@ -532,17 +555,19 @@ TWB_E2E_USER=root TWB_E2E_KEY=~/.ssh/twb_test_key \
 node verify/client-fs-panel-test.cjs
 ```
 
-> **构建源与产物（重要）**：`client.terminal.js` 由 `src/terminal.js` 经 `build.mjs`
-> 打包，源码与构建脚本已随包发布。0.8.0 从 0.1.0 备份恢复构建源，并把部署版 chunk
-> 里手工补的主题解析、`__dshXterm` 句柄、分段初始输入、快捷指令焦点恢复回迁到源码。
-> `npm install && npm run build` 可重复产出同一哈希（当前
+> **构建源与产物（重要）**：`client.terminal.js` 由 `src/terminal.js`、
+> `client.fs-panel.js` 由 `src/fs-panel.js` 经 `build.mjs` 打包，源码与构建脚本
+> 已随包发布。0.8.0 从 0.1.0 备份恢复构建源，并把部署版 chunk 里手工补的主题解析、
+> `__dshXterm` 句柄、分段初始输入、快捷指令焦点恢复回迁到源码。
+> `npm install && npm run build` 可重复产出同一哈希（当前终端 chunk
 > `4995dea6fdacdbc819c3f2c5df0ed2fdfff33e8663a1457b6782c97e660a3a42`）。
 >
 > 部署版旧 chunk（`96ea86e3…`）含手工注入代码，字节不可复现，只作行为对照；新构建
-> 是当前源码基线。构建会重写 `client.js` 末尾的 `chunk-rev`，不要手改
-> `client.terminal.js`。改渲染逻辑时先改 `src/terminal.js`，再跑 `npm run build`。
+> 是当前源码基线。构建会重写 `client.js` 末尾的双 `chunk-rev` 标记（terminal / fs-panel），
+> 不要手改两个产物 chunk。改渲染逻辑先改 `src/terminal.js`，改文件面板先改
+> `src/fs-panel.js`，再跑 `npm run build`。
 >
-> 发布包冒烟：`npm pack` 产出 26 个文件、约 417 kB（解包约 1.5 MB）；解包后
+> 发布包冒烟：`npm pack` 产出 33 个文件、约 467 kB（解包约 1.6 MB）；解包后
 > `npm install && npm run build` 仍得到同一 chunk 哈希，`node --check` 与
 > `import('./lib/index.js')` 均通过。
 
@@ -583,6 +608,12 @@ node verify/client-fs-panel-test.cjs
   `remote:书签名:` 拼路径；别名未登记时明确提示「远端未配置」，不再回落到
   别的机器）；只支持文本编辑，不做二进制预览、拖拽上传、断点续传——这些属于
   "传输工具"而不是"终端工作台"。上传/下载本身是流式的，不经过浏览器内存整份缓冲。
+- 目录传输的边界（v0.13.19）：`<input webkitdirectory>` 只给文件列表，**空目录
+  不会上传**；目录打包下载最多 5000 个文件 / 4GB / 32 层，超限会明确报错而不是
+  产出半截归档；符号链接跳过并计入 `x-archive-skipped`。
+- 校验的边界：≤6MB 的文件做端到端 SHA-256（上传由宿主边收边算，下载在浏览器
+  本地算完再比对）；更大的文件走直链，只能显示远端摘要，**不能证明浏览器落盘的
+  字节与远端一致**。上传校验失败时目标文件保持原状，临时文件会被清理。
 - 连接状态靠远端 shell 上报 `$PWD` 才算连上，所以**远端 shell 必须是 bash 或 zsh**；
   fish / csh / 极简 sh 只做 `cd`，胶囊会一直停在"连接中"（终端本身可用）。
   另外，如果用户在远端又套了一层 `su` / `docker exec` 进了别的 shell，那一层不会再报 OSC 7，
