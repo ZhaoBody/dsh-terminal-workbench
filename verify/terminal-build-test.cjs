@@ -38,11 +38,14 @@ function test(name, fn) {
 }
 
 /* 1. 入口末尾的 chunk-rev 必须与产物首 12 位哈希一致，否则浏览器会吃旧缓存。 */
-test('client.js 的 chunk-rev 与 client.terminal.js 哈希一致', () => {
-  const match = entry.match(/\/\* chunk-rev: ([0-9a-f]{12}) \*\/\s*$/)
+test('client.js 的 chunk-rev 与两个 chunk 哈希一致', () => {
+  const match = entry.match(/\/\* chunk-rev: terminal=([0-9a-f]{12}) fs-panel=([0-9a-f]{12}) \*\/\s*$/)
   assert.ok(match, 'client.js 末尾应有 chunk-rev 标记')
-  const actual = crypto.createHash('sha256').update(chunk).digest('hex').slice(0, 12)
-  assert.strictEqual(match[1], actual)
+  const actualTerminal = crypto.createHash('sha256').update(chunk).digest('hex').slice(0, 12)
+  assert.strictEqual(match[1], actualTerminal)
+  const panel = fs.readFileSync(path.join(ROOT, 'client.fs-panel.js'))
+  const actualPanel = crypto.createHash('sha256').update(panel).digest('hex').slice(0, 12)
+  assert.strictEqual(match[2], actualPanel)
 })
 
 /* 2. 构建源文件齐全，且 npm 包会把它们带上。 */
@@ -50,6 +53,13 @@ test('构建源文件齐全', () => {
   for (const relative of [
     'build.mjs',
     'src/terminal.js',
+    'src/fs-panel.js',
+    'src/core/fs-path.js',
+    'src/core/fs-format.js',
+    'src/core/fs-errors.js',
+    'src/core/fs-transfer.js',
+    'src/core/fs-checksum.js',
+    'src/core/fs-tar.js',
     'src/log-export.js',
     'src/log-directory-store.js',
     'src/quick-command-runner.js',

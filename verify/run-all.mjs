@@ -20,7 +20,19 @@ const syntaxTargets = [
   'client.fs-panel.js',
   'client.terminal.js',
   ...fs.readdirSync(path.join(root, 'lib')).filter((name) => name.endsWith('.js')).map((name) => path.join('lib', name)),
+  ...listSourceFiles('src'),
 ]
+
+/** 递归列出 src/ 下的 .js，core 模块也要过语法检查。 */
+function listSourceFiles(dir) {
+  const out = []
+  for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+    const relative = path.posix.join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...listSourceFiles(relative))
+    else if (entry.name.endsWith('.js')) out.push(relative)
+  }
+  return out
+}
 
 console.log('\n== 语法检查')
 let syntaxFailed = 0
