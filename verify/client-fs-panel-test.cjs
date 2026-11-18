@@ -250,6 +250,44 @@ async function main() {
     assert.ok(!/[#&]/.test(url), `URL 里出现了未编码的保留字符：${url}`)
     assert.ok(url.includes(encodeURIComponent('remote:车 A:/tmp/日志 1#2&3.txt')))
   })
+  await test('downloadUrl archive=true 追加 archive=1', () => {
+    const url = panel.fsApi.downloadUrl('remote:boxa:/tmp/照片', { archive: true })
+    assert.ok(url.includes('archive=1'))
+    assert.ok(url.includes(encodeURIComponent('remote:boxa:/tmp/照片')))
+    assert.ok(!panel.fsApi.downloadUrl('remote:boxa:/tmp/a.txt').includes('archive=1'))
+  })
+  await test('hash 走 GET /hash 并编码路径', async () => {
+    const calls = []
+    const origFetch = global.fetch
+    try {
+      global.fetch = async (url) => {
+        calls.push(String(url))
+        return { status: 200, json: async () => ({ ok: true, sha256: 'a'.repeat(64) }) }
+      }
+      const out = await panel.fsApi.hash('remote:boxa:/tmp/a b.txt')
+      assert.strictEqual(out.sha256, 'a'.repeat(64))
+      assert.ok(calls[0].includes('/fs/hash?'))
+      assert.ok(calls[0].includes(new URLSearchParams({ path: 'remote:boxa:/tmp/a b.txt' }).toString()))
+    } finally {
+      global.fetch = origFetch
+    }
+  })
+  await test('upload 带 sha256 时拼进 query，回传宿主摘要', async () => {
+    const calls = []
+    const origFetch = global.fetch
+    const sha = 'c'.repeat(64)
+    try {
+      global.fetch = async (url, init) => {
+        calls.push({ url, init })
+        return { status: 200, json: async () => ({ ok: true, sha256: sha }) }
+      }
+      const out = await panel.fsApi.upload('remote:boxa:/tmp', { name: 'a.txt', size: 3 }, false, { sha256: sha })
+      assert.strictEqual(out.sha256, sha)
+      assert.ok(calls[0].url.includes('sha256=' + sha))
+    } finally {
+      global.fetch = origFetch
+    }
+  })
   await test('upload 走原始二进制体，文件名编码，FS_EXISTS 带 code', async () => {
     const calls = []
     const origFetch = global.fetch

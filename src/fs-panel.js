@@ -7,7 +7,8 @@ import {
 } from './core/fs-path.js'
 import { formatSize, iconOf } from './core/fs-format.js'
 import { classifyFsError } from './core/fs-errors.js'
-import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
+import { createRetryState, mergePage, nextRetry, planUpload } from './core/fs-transfer.js'
+import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
 
     /**
      * dsh-terminal-workbench — 文件面板（前端抽屉）。
@@ -48,6 +49,14 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
 
     /** 面板可编辑的文件大小上限：与宿主侧 MAX_BODY_BYTES（8MB）对齐，再留 JSON 转义余量。 */
     var MAX_EDIT_BYTES = 6 * 1024 * 1024
+
+    /**
+     * 下载/上传做端到端 SHA-256 校验的大小上限。
+     *
+     * 超过这个大小就把文件整读进浏览器内存，低配现场机器容易把标签页拖死；
+     * 大文件走直链下载，只显示远端摘要，不做落盘校验（README 有说明）。
+     */
+    var MAX_VERIFY_BYTES = 6 * 1024 * 1024
 
     /**
      * 首屏 / 每次「显示更多」渲染的条目数。
@@ -197,20 +206,25 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
       move: function (from, to) { return callApi('POST', '/move', { from: from, to: to }) },
       copy: function (from, to) { return callApi('POST', '/copy', { from: from, to: to }) },
       remove: function (path, recursive) { return callApi('POST', '/remove', { path: path, recursive: recursive, confirm: true }) },
-      /* 上传走原始二进制体：文件不经过 JSON/base64，内存占用与文件大小无关。 */
+      /* 单文件 SHA-256：宿主流式算，不把文件读进前端。 */
+      hash: function (path, options) { return callApi('GET', '/hash', { path: path }, options) },
+      /* 上传走原始二进制体：文件不经过 JSON/base64，内存占用与文件大小无关。
+         options.sha256 是源文件摘要；宿主边收边算，不一致就拒绝发布。 */
       upload: function (dir, file, overwrite, options) {
+        var opts = options || {}
         var url =
           '/__dsh-terminal-workbench/fs/upload?path=' +
           encodeURIComponent(dir) +
           '&name=' +
           encodeURIComponent(file.name) +
-          (overwrite === true ? '&overwrite=1' : '')
+          (overwrite === true ? '&overwrite=1' : '') +
+          (typeof opts.sha256 === 'string' && opts.sha256 !== '' ? '&sha256=' + encodeURIComponent(opts.sha256) : '')
         var init = {
           method: 'POST',
           headers: { 'content-type': 'application/octet-stream' },
           body: file,
         }
-        if (options && options.signal !== undefined && options.signal !== null) init.signal = options.signal
+        if (opts.signal !== undefined && opts.signal !== null) init.signal = opts.signal
         return fetch(url, init).then(function (response) {
           return response.json().then(function (json) {
             if (json === null || json === undefined || json.ok !== true) {
@@ -229,9 +243,12 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
           })
         })
       },
-      /* 下载直接用浏览器导航：由宿主流式回传，前端不把整文件读进内存。 */
-      downloadUrl: function (path) {
-        return '/__dsh-terminal-workbench/fs/download?path=' + encodeURIComponent(path)
+      /* 下载直接用浏览器导航：由宿主流式回传，前端不把整文件读进内存。
+         archive=true 时宿主把目录打成 tar.gz。 */
+      downloadUrl: function (path, options) {
+        var url = '/__dsh-terminal-workbench/fs/download?path=' + encodeURIComponent(path)
+        if (options && options.archive === true) url += '&archive=1'
+        return url
       },
     }
 
@@ -287,10 +304,14 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
         var selectedState = react.useState('')
         var editorState = react.useState(null)
         var busyState = react.useState(false)
-        /* 上传进度：{ name, index, total }；null 表示空闲。 */
+        /* 上传进度：{ name, index, total, phase, retrying, code }；null 表示空闲。 */
         var uploadingState = react.useState(null)
+        /* 操作结果提示（校验通过、已开始打包下载等）；与红色 error 分开。 */
+        var noticeState = react.useState('')
         /* 隐藏的 <input type=file>：点「上传」按钮时由代码触发。 */
         var uploadRef = react.useRef(null)
+        /* 隐藏的 <input webkitdirectory>：选整个目录，保留相对路径。 */
+        var directoryRef = react.useRef(null)
 
         var aliases = aliasesState[0]
         var setAliases = aliasesState[1]
@@ -320,6 +341,8 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
         var setBusy = busyState[1]
         var uploading = uploadingState[0]
         var setUploading = uploadingState[1]
+        var notice = noticeState[0]
+        var setNotice = noticeState[1]
 
         /* 组件卸载后不能再 setState（React 会警告，且可能写入已销毁的树）。
            用 ref 做闸门，所有异步回调先看它。 */
@@ -427,6 +450,7 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
           if (append) setLoadingMore(true)
           else setLoading(true)
           setError('')
+          if (!append) setNotice('')
           return fsApi
             .list(target, {
               signal: controller === null ? undefined : controller.signal,
@@ -627,16 +651,119 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
         }
 
         /* ---------- 下载 ---------- */
-        var downloadEntry = function (entry) {
-          if (entry.type !== 'file') return
-          var target = makeRemotePath(cwd.alias, joinRemotePath(cwd.path, entry.name))
+        /** 用临时 <a download> 触发浏览器保存；大文件不经过内存。 */
+        var clickDownload = function (url, name) {
           var link = document.createElement('a')
-          link.href = fsApi.downloadUrl(target)
-          link.download = entry.name
+          link.href = url
+          link.download = name
           link.style.display = 'none'
           document.body.appendChild(link)
           link.click()
           link.remove()
+        }
+
+        /** Blob 保存：object URL 延迟释放，避免浏览器还没开始读就被 revoke。 */
+        var saveBlob = function (blob, name) {
+          if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+            fail(new Error('当前浏览器不支持本地保存 Blob'))
+            return
+          }
+          var url = URL.createObjectURL(blob)
+          clickDownload(url, name)
+          setTimeout(function () { URL.revokeObjectURL(url) }, 30000)
+        }
+
+        /**
+         * 下载单文件。
+         *
+         * ≤ MAX_VERIFY_BYTES：整读成 Blob，本地算 SHA-256 与宿主 `/hash` 比对，
+         * 一致才落盘——这是唯一能证明"浏览器拿到的字节 = 远端文件"的方式。
+         * 更大的文件走直链（不占前端内存），只显示远端摘要供人工核对。
+         */
+        var downloadEntry = function (entry) {
+          if (entry.type !== 'file') return
+          var target = makeRemotePath(cwd.alias, joinRemotePath(cwd.path, entry.name))
+          setError('')
+          setNotice('')
+          var size = Number(entry.size)
+          var canVerify =
+            Number.isFinite(size) && size >= 0 && size <= MAX_VERIFY_BYTES && typeof fetch === 'function'
+
+          if (!canVerify) {
+            clickDownload(fsApi.downloadUrl(target), entry.name)
+            fsApi
+              .hash(target)
+              .then(function (json) {
+                if (!aliveRef.current) return
+                setNotice(
+                  text('fs.hashRemote', '远端 SHA-256') +
+                    '：' +
+                    shortHash(json.sha256, 12) +
+                    '…（' +
+                    text('fs.hashLargeSkipped', '大文件未做落盘校验') +
+                    '）',
+                )
+              })
+              .catch(function () {
+                /* 摘要拿不到不影响下载本身，静默即可。 */
+              })
+            return
+          }
+
+          setBusy(true)
+          setNotice(text('fs.downloading', '下载并校验中…'))
+          fetch(fsApi.downloadUrl(target))
+            .then(function (response) {
+              if (response.ok !== true) {
+                var error = new Error('下载失败（HTTP ' + response.status + '）')
+                error.code = 'FS_IO_ERROR'
+                throw error
+              }
+              return response.blob()
+            })
+            .then(function (blob) {
+              return blob.arrayBuffer().then(function (buffer) {
+                var hasher = createSha256()
+                hasher.update(new Uint8Array(buffer))
+                var local = hasher.digest()
+                return fsApi.hash(target).then(function (json) {
+                  return { blob: blob, local: local, remote: String(json.sha256 || '') }
+                })
+              })
+            })
+            .then(function (result) {
+              if (!aliveRef.current) return
+              setBusy(false)
+              if (!hashEquals(result.local, result.remote)) {
+                setNotice('')
+                setError(
+                  text('fs.checksumMismatch', '下载校验失败：本地摘要与远端不一致，文件未保存') +
+                    '（' +
+                    shortHash(result.local, 12) +
+                    ' ≠ ' +
+                    shortHash(result.remote, 12) +
+                    '）',
+                )
+                return
+              }
+              saveBlob(result.blob, entry.name)
+              setNotice(text('fs.checksumOk', '下载校验通过') + '：SHA-256 ' + shortHash(result.local, 12) + '…')
+            })
+            .catch(function (err) {
+              if (!aliveRef.current) return
+              setBusy(false)
+              setNotice('')
+              fail(err)
+            })
+        }
+
+        /** 目录打包下载：宿主 tar.gz 流式回传，前端不做二次校验。 */
+        var downloadArchive = function (entry) {
+          if (entry.type !== 'directory') return
+          var target = makeRemotePath(cwd.alias, joinRemotePath(cwd.path, entry.name))
+          setError('')
+          setNotice(text('fs.archiveStarted', '已开始打包下载（tar.gz），大目录需要一点时间…'))
+          clickDownload(fsApi.downloadUrl(target, { archive: true }), entry.name + '.tar.gz')
         }
 
         /* ---------- 上传 ----------
@@ -646,34 +773,59 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
           abortQuietly(uploadAbortRef.current)
           uploadAbortRef.current = null
         }
-        var uploadFiles = function (files) {
-          if (files.length === 0) return
+
+        /**
+         * 串行上传队列。
+         *
+         * @param {Array<{file: any, dir: string, name: string, checkExists?: boolean}>} tasks
+         * @param {{label?: string}} [meta]
+         */
+        var runUploadQueue = function (tasks, meta) {
+          if (!Array.isArray(tasks) || tasks.length === 0) return
           /* 正常 UI 在上传中会禁用按钮；这里再兜一层，防止旧批次继续占着连接。 */
           abortQuietly(uploadAbortRef.current)
-          var dir = makeRemotePath(cwd.alias, cwd.path)
           var index = 0
+          var total = tasks.length
           var runId = uploadSeqRef.current + 1
           uploadSeqRef.current = runId
+          var label = meta && meta.label !== undefined ? String(meta.label) : ''
+
+          var progress = function (task, extra) {
+            var state = {
+              name: task.name,
+              index: index + 1,
+              total: total,
+              retrying: 0,
+              label: label,
+            }
+            if (extra !== undefined) Object.assign(state, extra)
+            setUploading(state)
+          }
+
           var run = function () {
             if (!aliveRef.current || uploadSeqRef.current !== runId) return
-            if (index >= files.length) {
+            if (index >= total) {
               uploadAbortRef.current = null
               setUploading(null)
               setBusy(false)
               refresh()
               return
             }
-            var file = files[index]
-            setUploading({ name: file.name, index: index + 1, total: files.length, retrying: 0 })
+            var task = tasks[index]
+            var file = task.file
+            progress(task, { phase: 'checking' })
             /* 先按当前目录清单预判同名：确认后再传，避免整份文件传完才收到
                409、用户点“覆盖”又从头传一遍。清单被截断或期间新增同名文件时，
-               下面的 409 兜底仍然有效。 */
-            var exists = entries.some(function (entry) {
-              return entry.type === 'file' && entry.name === file.name
-            })
+               下面的 409 兜底仍然有效。目录上传的目标不在当前清单里，跳过预判。 */
+            var exists = false
+            if (task.checkExists !== false) {
+              exists = entries.some(function (entry) {
+                return entry.type === 'file' && entry.name === task.name
+              })
+            }
             if (exists) {
               var ok = window.confirm(
-                text('fs.confirmOverwrite', '远端已存在同名文件，覆盖？') + '\n' + file.name,
+                text('fs.confirmOverwrite', '远端已存在同名文件，覆盖？') + '\n' + task.name,
               )
               if (!ok) {
                 index += 1
@@ -685,51 +837,87 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
                队列不再继续；宿主侧会因请求中断把临时文件清掉。 */
             var controller = typeof AbortController === 'function' ? new AbortController() : null
             uploadAbortRef.current = controller
-            var options = controller === null ? undefined : { signal: controller.signal }
-            /* 自动重试：只对网络/超时/IO/校验失败重试；409/403 等重试无意义。
-               每次重试沿用同一个 AbortSignal，用户点取消能立刻停。 */
-            var sendWithRetry = function (overwrite) {
-              var state = createRetryState(2)
-              var attempt = function () {
-                return fsApi.upload(dir, file, overwrite, options).catch(function (err) {
-                  if (err && err.name === 'AbortError') throw err
-                  var decision = nextRetry(state, err)
-                  if (decision.action !== 'retry') throw err
-                  if (!aliveRef.current || uploadSeqRef.current !== runId) throw err
-                  state.attempt = decision.attempt
-                  setUploading({
-                    name: file.name,
-                    index: index + 1,
-                    total: files.length,
-                    retrying: decision.attempt,
-                    delayMs: decision.delayMs,
-                    code: decision.code,
-                  })
-                  return new Promise(function (resolve) {
-                    setTimeout(resolve, decision.delayMs)
-                  }).then(attempt)
+            var options = {}
+            if (controller !== null) options.signal = controller.signal
+
+            /* 小文件先算本地摘要：宿主边收边算并比对，不一致直接拒绝发布。
+               读不出内容（老浏览器/权限异常）就跳过校验，不阻塞上传。 */
+            var prepare = Promise.resolve('')
+            var size = Number(file.size)
+            if (Number.isFinite(size) && size <= MAX_VERIFY_BYTES && typeof file.arrayBuffer === 'function') {
+              progress(task, { phase: 'hashing' })
+              prepare = file
+                .arrayBuffer()
+                .then(function (buffer) {
+                  var hasher = createSha256()
+                  hasher.update(new Uint8Array(buffer))
+                  return hasher.digest()
                 })
-              }
-              return attempt()
+                .catch(function () { return '' })
             }
-            var send = function (overwrite) {
-              return sendWithRetry(overwrite).catch(function (err) {
-                if (err && err.code === 'FS_EXISTS') {
-                  var retry = window.confirm(
-                    text('fs.confirmOverwrite', '远端已存在同名文件，覆盖？') + '\n' + file.name,
-                  )
-                  if (retry) return sendWithRetry(true)
-                  return undefined
+
+            prepare
+              .then(function (sha256) {
+                if (!aliveRef.current || uploadSeqRef.current !== runId) return undefined
+                if (sha256 !== '') options.sha256 = sha256
+                progress(task, { phase: 'uploading' })
+                /* 自动重试：只对网络/超时/IO/校验失败重试；409/403 等重试无意义。
+                   每次重试沿用同一个 AbortSignal，用户点取消能立刻停。 */
+                var sendWithRetry = function (overwrite) {
+                  var state = createRetryState(2)
+                  var attempt = function () {
+                    return fsApi.upload(task.dir, file, overwrite, options).catch(function (err) {
+                      if (err && err.name === 'AbortError') throw err
+                      var decision = nextRetry(state, err)
+                      if (decision.action !== 'retry') throw err
+                      if (!aliveRef.current || uploadSeqRef.current !== runId) throw err
+                      state.attempt = decision.attempt
+                      progress(task, {
+                        phase: 'uploading',
+                        retrying: decision.attempt,
+                        delayMs: decision.delayMs,
+                        code: decision.code,
+                      })
+                      return new Promise(function (resolve) {
+                        setTimeout(resolve, decision.delayMs)
+                      }).then(attempt)
+                    })
+                  }
+                  return attempt()
                 }
-                throw err
-              })
-            }
-            send(exists)
-              .then(function () {
-                if (!aliveRef.current || uploadSeqRef.current !== runId) return
-                uploadAbortRef.current = null
-                index += 1
-                run()
+                var send = function (overwrite) {
+                  return sendWithRetry(overwrite).catch(function (err) {
+                    if (err && err.code === 'FS_EXISTS') {
+                      var retry = window.confirm(
+                        text('fs.confirmOverwrite', '远端已存在同名文件，覆盖？') + '\n' + task.name,
+                      )
+                      if (retry) return sendWithRetry(true)
+                      return undefined
+                    }
+                    throw err
+                  })
+                }
+                return send(exists).then(function (json) {
+                  if (!aliveRef.current || uploadSeqRef.current !== runId) return
+                  /* 宿主返回实际收到的摘要；旧宿主不返回则跳过这层核对。 */
+                  if (
+                    sha256 !== '' &&
+                    json !== null &&
+                    json !== undefined &&
+                    typeof json.sha256 === 'string' &&
+                    json.sha256 !== '' &&
+                    !hashEquals(sha256, json.sha256)
+                  ) {
+                    var mismatch = new Error(
+                      text('fs.checksumMismatch', '上传校验失败：本地摘要与宿主收到的不一致'),
+                    )
+                    mismatch.code = 'FS_CHECKSUM_MISMATCH'
+                    throw mismatch
+                  }
+                  uploadAbortRef.current = null
+                  index += 1
+                  run()
+                })
               })
               .catch(function (err) {
                 if (!aliveRef.current || uploadSeqRef.current !== runId) return
@@ -747,6 +935,73 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
           run()
         }
 
+        var uploadFiles = function (files) {
+          if (files.length === 0) return
+          var dir = makeRemotePath(cwd.alias, cwd.path)
+          var tasks = files.map(function (file) {
+            return { file: file, dir: dir, name: file.name }
+          })
+          runUploadQueue(tasks)
+        }
+
+        /**
+         * 目录上传：`webkitRelativePath` → planUpload → 串行建目录 → 串行传文件。
+         *
+         * 空目录拿不到（`<input webkitdirectory>` 只给文件列表），README 有说明。
+         */
+        var uploadDirectory = function (files) {
+          if (files.length === 0) return
+          var plan = planUpload(files)
+          if (plan.items.length === 0) {
+            var reason = plan.skipped.length > 0 ? '（' + plan.skipped[0].reason + '）' : ''
+            setError(text('fs.dirEmpty', '目录里没有可上传的文件') + reason)
+            return
+          }
+          var basePath = cwd.path
+          var summary = plan.rootName + '：' + plan.items.length + ' 个文件，' + formatSize(plan.totalBytes)
+          if (plan.skipped.length > 0) {
+            summary += '\n' + text('fs.skippedFiles', '跳过') + ' ' + plan.skipped.length + ' 个（' + plan.skipped[0].reason + '）'
+          }
+          if (!window.confirm(text('fs.confirmUploadDir', '上传整个目录？') + '\n' + summary)) return
+          setBusy(true)
+          setError('')
+          setNotice('')
+          var dirs = plan.directories
+          var cursor = 0
+          var makeNext = function () {
+            if (!aliveRef.current) return
+            if (cursor >= dirs.length) {
+              var tasks = plan.items.map(function (item) {
+                var rel = item.dirRelative === '' ? plan.rootName : plan.rootName + '/' + item.dirRelative
+                return {
+                  file: item.file,
+                  dir: makeRemotePath(cwd.alias, joinRemotePath(basePath, rel)),
+                  name: item.name,
+                  checkExists: false,
+                }
+              })
+              runUploadQueue(tasks, { label: plan.rootName })
+              return
+            }
+            var rel = dirs[cursor]
+            setUploading({ name: rel, index: cursor + 1, total: dirs.length, retrying: 0, phase: 'mkdir' })
+            fsApi
+              .mkdir(makeRemotePath(cwd.alias, joinRemotePath(basePath, rel)))
+              .then(function () {
+                if (!aliveRef.current) return
+                cursor += 1
+                makeNext()
+              })
+              .catch(function (err) {
+                if (!aliveRef.current) return
+                setUploading(null)
+                setBusy(false)
+                fail(err)
+              })
+          }
+          makeNext()
+        }
+
         var pickUpload = function () {
           if (uploadRef.current !== null && typeof uploadRef.current.click === 'function') uploadRef.current.click()
         }
@@ -756,6 +1011,16 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
           /* 清空 value：同一个文件改完再传一次也能触发 change。 */
           event.target.value = ''
           uploadFiles(files)
+        }
+
+        var pickUploadDir = function () {
+          if (directoryRef.current !== null && typeof directoryRef.current.click === 'function') directoryRef.current.click()
+        }
+
+        var onDirectoryChange = function (event) {
+          var files = Array.prototype.slice.call(event.target.files || [])
+          event.target.value = ''
+          uploadDirectory(files)
         }
 
         /* ---------- 渲染 ---------- */
@@ -827,7 +1092,15 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
                     title: text('fs.download', '下载'),
                     onClick: function (event) { event.stopPropagation(); downloadEntry(entry) },
                   }, '↓')
-                : null,
+                : entry.type === 'directory'
+                  ? h('button', {
+                      key: 'dl',
+                      type: 'button',
+                      className: 'tp-fs-op',
+                      title: text('fs.downloadArchive', '打包下载（tar.gz）'),
+                      onClick: function (event) { event.stopPropagation(); downloadArchive(entry) },
+                    }, '↓')
+                  : null,
               h('button', {
                 key: 'r',
                 type: 'button',
@@ -903,6 +1176,17 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
           aliasOptions.push(cwd.alias)
         }
 
+        /* 上传进度条的阶段文案：建目录 / 算校验和 / 上传 / 重试。 */
+        var uploadPhaseText = function () {
+          if (uploading === null) return ''
+          if (uploading.phase === 'mkdir') return text('fs.mkdirProgress', '创建目录')
+          if (uploading.phase === 'hashing') return text('fs.hashing', '计算校验和')
+          if (Number(uploading.retrying) > 0) {
+            return text('fs.retrying', '重试中') + ' ' + uploading.retrying + '（' + uploading.code + '）'
+          }
+          return text('fs.uploading', '上传中')
+        }
+
         return h('div', { className: 'tp-fs' }, [
           h('input', {
             key: 'upload-input',
@@ -911,6 +1195,23 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
             multiple: true,
             style: { display: 'none' },
             onChange: onUploadChange,
+          }),
+          h('input', {
+            key: 'upload-dir-input',
+            /* React 没有 webkitdirectory 这个 prop，用回调 ref 直接打 DOM 属性。
+               现代 Chromium 也支持 directory，一并设上做兼容。 */
+            ref: function (node) {
+              directoryRef.current = node
+              if (node !== null) {
+                node.webkitdirectory = true
+                node.setAttribute('webkitdirectory', '')
+                node.directory = true
+              }
+            },
+            type: 'file',
+            multiple: true,
+            style: { display: 'none' },
+            onChange: onDirectoryChange,
           }),
           h('div', { key: 'head', className: 'tp-fs-head' }, [
             h('select', {
@@ -954,6 +1255,14 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
               disabled: busy || uploading !== null || cwd.alias === '',
               onClick: pickUpload,
             }, '⇪'),
+            h('button', {
+              key: 'updir',
+              type: 'button',
+              className: 'tp-fs-btn',
+              title: text('fs.uploadDir', '上传目录'),
+              disabled: busy || uploading !== null || cwd.alias === '',
+              onClick: pickUploadDir,
+            }, '⇱'),
           ]),
           h('div', { key: 'path', className: 'tp-fs-path' }, crumbs),
           uploading === null
@@ -962,9 +1271,7 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
                 h(
                   'span',
                   { key: 't' },
-                  (Number(uploading.retrying) > 0
-                    ? text('fs.retrying', '重试中') + ' ' + uploading.retrying + '（' + uploading.code + '）'
-                    : text('fs.uploading', '上传中')) +
+                  uploadPhaseText() +
                     ' ' +
                     uploading.name +
                     '（' +
@@ -990,6 +1297,7 @@ import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
               onClick: function () { setError('') },
             }, '✕'),
           ]),
+          notice === '' ? null : h('div', { key: 'notice', className: 'tp-fs-note' }, notice),
           h('div', { key: 'body', className: 'tp-fs-body', onScroll: onListScroll }, [
             h(react.Fragment, { key: 'content' }, body),
             shown.length < entries.length || hasMore
