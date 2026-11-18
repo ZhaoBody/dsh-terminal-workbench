@@ -28,7 +28,7 @@ async function check(name, fn) {
   }
 }
 
-function makeRemoteFs() {
+function makeRemoteFs(options = {}) {
   const calls = []
   const backend = {
     async resolve(p) {
@@ -37,10 +37,11 @@ function makeRemoteFs() {
     },
     async listDir(p) {
       calls.push(['listDir', p])
-      return [{ name: 'a.txt', type: 'file', size: 3 }]
+      return options.entries ?? [{ name: 'a.txt', type: 'file', size: 3 }]
     },
     async stat(p) {
       calls.push(['stat', p])
+      if (options.statMissing === true) return undefined
       return { type: 'file', version: 'v1' }
     },
     async readText(p) {
@@ -251,6 +252,87 @@ await check('非法路径返回 400', async () => {
   const result = await call(routes.get(`${PREFIX}/list`), 'GET', `${PREFIX}/list?path=/etc/passwd`)
   assert.equal(result.status, 400)
   assert.equal(result.body.code, 'FS_INVALID_ARGUMENT')
+})
+
+const PAGED_ENTRIES = [
+  { name: 'file3.txt', type: 'file', size: 3 },
+  { name: 'dir1', type: 'directory' },
+  { name: 'file1.txt', type: 'file', size: 1 },
+  { name: 'file4.txt', type: 'file', size: 4 },
+  { name: 'file2.txt', type: 'file', size: 2 },
+]
+
+await check('GET /list 分页：排序后按 offset/limit 切片', async () => {
+  const fake = makeRemoteFs({ entries: PAGED_ENTRIES })
+  const { routes } = makeServer(fake)
+  const handler = routes.get(`${PREFIX}/list`)
+
+  const first = await call(handler, 'GET', `${PREFIX}/list?path=remote:boxa:/srv/paged&offset=0&limit=2`)
+  assert.equal(first.status, 200)
+  assert.equal(first.body.total, 5)
+  assert.equal(first.body.offset, 0)
+  assert.equal(first.body.limit, 2)
+  assert.equal(first.body.count, 2)
+  assert.equal(first.body.hasMore, true)
+  assert.equal(first.body.nextOffset, 2)
+  assert.equal(first.body.cacheHit, false)
+  assert.deepEqual(first.body.entries.map((entry) => entry.name), ['dir1', 'file1.txt'])
+
+  const second = await call(handler, 'GET', `${PREFIX}/list?path=remote:boxa:/srv/paged&offset=2&limit=2`)
+  assert.deepEqual(second.body.entries.map((entry) => entry.name), ['file2.txt', 'file3.txt'])
+  assert.equal(second.body.hasMore, true)
+  assert.equal(second.body.nextOffset, 4)
+  /* 同一路径 5s 内二次请求应命中缓存，省一次 SFTP readdir。 */
+  assert.equal(second.body.cacheHit, true)
+
+  const last = await call(handler, 'GET', `${PREFIX}/list?path=remote:boxa:/srv/paged&offset=4&limit=2`)
+  assert.deepEqual(last.body.entries.map((entry) => entry.name), ['file4.txt'])
+  assert.equal(last.body.hasMore, false)
+})
+
+await check('GET /list 分页：offset 越界与 limit 钳制', async () => {
+  const fake = makeRemoteFs({ entries: PAGED_ENTRIES })
+  const { routes } = makeServer(fake)
+  const handler = routes.get(`${PREFIX}/list`)
+
+  const beyond = await call(handler, 'GET', `${PREFIX}/list?path=remote:boxa:/srv/beyond&offset=99&limit=2`)
+  assert.equal(beyond.status, 200)
+  assert.equal(beyond.body.offset, 5)
+  assert.equal(beyond.body.count, 0)
+  assert.equal(beyond.body.hasMore, false)
+  assert.deepEqual(beyond.body.entries, [])
+
+  const huge = await call(handler, 'GET', `${PREFIX}/list?path=remote:boxa:/srv/huge&limit=9999`)
+  assert.equal(huge.body.count, 5)
+  assert.equal(huge.body.limit, 1000)
+})
+
+await check('GET /list 不带 limit 保持旧行为', async () => {
+  const fake = makeRemoteFs({ entries: PAGED_ENTRIES })
+  const { routes } = makeServer(fake)
+  const result = await call(routes.get(`${PREFIX}/list`), 'GET', `${PREFIX}/list?path=remote:boxa:/srv/legacy`)
+  assert.equal(result.status, 200)
+  assert.equal(result.body.total, 5)
+  assert.equal(result.body.entries.length, 5)
+  assert.equal(result.body.truncated, false)
+})
+
+await check('GET /list refresh=1 绕过缓存', async () => {
+  const fake = makeRemoteFs({ entries: PAGED_ENTRIES })
+  const { routes } = makeServer(fake)
+  const handler = routes.get(`${PREFIX}/list`)
+  await call(handler, 'GET', `${PREFIX}/list?path=remote:boxa:/srv/refresh&limit=2`)
+  const refreshed = await call(handler, 'GET', `${PREFIX}/list?path=remote:boxa:/srv/refresh&limit=2&refresh=1`)
+  assert.equal(refreshed.body.cacheHit, false)
+  assert.equal(fake.calls.filter((item) => item[0] === 'listDir').length, 2)
+})
+
+await check('错误码映射：FS_NOT_FOUND → 404', async () => {
+  const fake = makeRemoteFs({ statMissing: true })
+  const { routes } = makeServer(fake)
+  const result = await call(routes.get(`${PREFIX}/read`), 'GET', `${PREFIX}/read?path=remote:boxa:/srv/missing`)
+  assert.equal(result.status, 404)
+  assert.equal(result.body.code, 'FS_NOT_FOUND')
 })
 
 console.log(`\n${passed} 项通过，${failures.length} 项失败`)

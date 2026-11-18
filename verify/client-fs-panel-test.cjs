@@ -338,6 +338,28 @@ async function main() {
     }
   })
 
+  await test('list 分页参数拼进 query，refresh=1 透传', async () => {
+    const origFetch = global.fetch
+    const urls = []
+    try {
+      global.fetch = (url) => {
+        urls.push(String(url))
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          json: () => Promise.resolve({ ok: true, entries: [], total: 0, hasMore: false }),
+        })
+      }
+      await panel.fsApi.list('remote:boxa:/tmp', { offset: 300, limit: 300, refresh: true })
+      assert.match(urls[0], /offset=300/)
+      assert.match(urls[0], /limit=300/)
+      assert.match(urls[0], /refresh=1/)
+      assert.match(urls[0], /path=remote%3Aboxa%3A%2Ftmp/)
+    } finally {
+      global.fetch = origFetch
+    }
+  })
+
   if (!RUN_E2E) {
     console.log('\n[3] HTTP 契约：跳过（需要 127.0.0.1:2222 上的测试 sshd；设置 TWB_E2E=1 启用）')
     console.log(`\n通过 ${passed} / ${passed + failed}`)

@@ -6,6 +6,8 @@ import {
   basenamePosixPath as baseNameOf,
 } from './core/fs-path.js'
 import { formatSize, iconOf } from './core/fs-format.js'
+import { classifyFsError } from './core/fs-errors.js'
+import { createRetryState, mergePage, nextRetry } from './core/fs-transfer.js'
 
     /**
      * dsh-terminal-workbench — 文件面板（前端抽屉）。
@@ -181,7 +183,14 @@ import { formatSize, iconOf } from './core/fs-format.js'
       /* 注销动态登记（只影响宿主内存里的书签连接，不动 remotes.json）。
          主要给回归测试收尾用：测试注入的假别名不能留在宿主进程里。 */
       disconnect: function (alias) { return callApi('POST', '/disconnect', { alias: alias }) },
-      list: function (path, options) { return callApi('GET', '/list', { path: path }, options) },
+      list: function (path, options) {
+        var opts = options || {}
+        var payload = { path: path }
+        if (opts.offset !== undefined) payload.offset = opts.offset
+        if (opts.limit !== undefined) payload.limit = opts.limit
+        if (opts.refresh === true) payload.refresh = 1
+        return callApi('GET', '/list', payload, { signal: opts.signal, timeoutMs: opts.timeoutMs })
+      },
       read: function (path, options) { return callApi('GET', '/read', { path: path }, options) },
       write: function (path, content, version) { return callApi('POST', '/write', { path: path, content: content, version: version }) },
       mkdir: function (path) { return callApi('POST', '/mkdir', { path: path }) },
@@ -271,6 +280,10 @@ import { formatSize, iconOf } from './core/fs-format.js'
         var truncatedState = react.useState(false)
         /* 当前已渲染的条目数；目录切换时重置为 VISIBLE_STEP。 */
         var visibleCountState = react.useState(VISIBLE_STEP)
+        /* 服务端分页：total 是目录总数，hasMore 表示还有下一页。 */
+        var totalState = react.useState(0)
+        var hasMoreState = react.useState(false)
+        var loadingMoreState = react.useState(false)
         var selectedState = react.useState('')
         var editorState = react.useState(null)
         var busyState = react.useState(false)
@@ -291,6 +304,12 @@ import { formatSize, iconOf } from './core/fs-format.js'
         var setError = errorState[1]
         var truncated = truncatedState[0]
         var setTruncated = truncatedState[1]
+        var total = totalState[0]
+        var setTotal = totalState[1]
+        var hasMore = hasMoreState[0]
+        var setHasMore = hasMoreState[1]
+        var loadingMore = loadingMoreState[0]
+        var setLoadingMore = loadingMoreState[1]
         var visibleCount = visibleCountState[0]
         var setVisibleCount = visibleCountState[1]
         var selected = selectedState[0]
@@ -324,7 +343,7 @@ import { formatSize, iconOf } from './core/fs-format.js'
 
         var fail = function (err) {
           if (!aliveRef.current) return
-          setError(String(err && err.message !== undefined ? err.message : err))
+          setError(classifyFsError(err).message)
         }
 
         var text = function (key, fallback) {
@@ -385,9 +404,17 @@ import { formatSize, iconOf } from './core/fs-format.js'
             .catch(fail)
         }, [connectionKey])
 
-        /** 载入某个目录的条目。cwd 为空表示还没定锚，什么都不做。 */
-        var loadDir = react.useCallback(function (nextCwd) {
-          if (nextCwd.alias === '') return
+        /**
+         * 载入目录条目。append=true 时按 offset 追加下一页，不重置已加载列表。
+         *
+         * @param {{alias: string, path: string}} nextCwd
+         * @param {{append?: boolean, offset?: number, refresh?: boolean}} [options]
+         * @returns {Promise<void>}
+         */
+        var loadDir = react.useCallback(function (nextCwd, options) {
+          if (nextCwd.alias === '') return Promise.resolve()
+          var opts = options || {}
+          var append = opts.append === true
           var target = makeRemotePath(nextCwd.alias, nextCwd.path)
           /* 请求序号：用户连点目录时先发的请求可能后回，慢响应会把
              新目录的 entries 覆盖成旧目录的。只认最后一次请求。
@@ -397,26 +424,43 @@ import { formatSize, iconOf } from './core/fs-format.js'
           abortQuietly(abortRef.current)
           var controller = typeof AbortController === 'function' ? new AbortController() : null
           abortRef.current = controller
-          setLoading(true)
+          if (append) setLoadingMore(true)
+          else setLoading(true)
           setError('')
-          fsApi
-            .list(target, controller === null ? undefined : { signal: controller.signal, timeoutMs: 30000 })
+          return fsApi
+            .list(target, {
+              signal: controller === null ? undefined : controller.signal,
+              timeoutMs: 30000,
+              offset: append ? (opts.offset || 0) : 0,
+              limit: VISIBLE_STEP,
+              refresh: opts.refresh === true,
+            })
             .then(function (json) {
               if (!aliveRef.current || seq !== loadSeqRef.current) return
               /* 用宿主返回的 path 回填：远端可能做了 realpath 归一（软链解析），
                  以宿主为准才不会出现"面包屑写着 /a，实际列的是 /b"。 */
               var real = typeof json.path === 'string' ? json.path : nextCwd.path
+              var page = Array.isArray(json.entries) ? json.entries : []
               setCwd({ alias: nextCwd.alias, path: real })
-              setEntries(Array.isArray(json.entries) ? json.entries : [])
-              setVisibleCount(VISIBLE_STEP)
+              if (append) {
+                setEntries(function (prev) { return mergePage(prev, page) })
+                setVisibleCount(function (value) { return value + VISIBLE_STEP })
+              } else {
+                setEntries(page)
+                setVisibleCount(VISIBLE_STEP)
+              }
+              setTotal(Number(json.total) >= 0 ? Number(json.total) : page.length)
+              setHasMore(json.hasMore === true)
               setTruncated(json.truncated === true)
               setLoading(false)
+              setLoadingMore(false)
             })
             .catch(function (err) {
               if (!aliveRef.current || seq !== loadSeqRef.current) return
+              setLoading(false)
+              setLoadingMore(false)
               /* 用户切目录/关面板导致的取消不是错误，不要弹红条。 */
               if (err && err.name === 'AbortError') return
-              setLoading(false)
               fail(err)
             })
         }, [])
@@ -434,7 +478,14 @@ import { formatSize, iconOf } from './core/fs-format.js'
          * 让用户自己再点一次刷新等于把锅甩给用户。
          */
         var refresh = function () {
-          if (cwd.alias !== '') loadDir(cwd)
+          /* refresh=1 绕过宿主 5s 缓存：写操作后必须看到真实状态。 */
+          if (cwd.alias !== '') loadDir(cwd, { refresh: true })
+        }
+
+        /** 加载下一页；滚动触底和「显示更多」共用。 */
+        var loadMore = function () {
+          if (loadingMore || !hasMore) return
+          loadDir(cwd, { append: true, offset: entries.length })
         }
 
         var openDir = function (nextCwd) {
@@ -613,7 +664,7 @@ import { formatSize, iconOf } from './core/fs-format.js'
               return
             }
             var file = files[index]
-            setUploading({ name: file.name, index: index + 1, total: files.length })
+            setUploading({ name: file.name, index: index + 1, total: files.length, retrying: 0 })
             /* 先按当前目录清单预判同名：确认后再传，避免整份文件传完才收到
                409、用户点“覆盖”又从头传一遍。清单被截断或期间新增同名文件时，
                下面的 409 兜底仍然有效。 */
@@ -635,13 +686,39 @@ import { formatSize, iconOf } from './core/fs-format.js'
             var controller = typeof AbortController === 'function' ? new AbortController() : null
             uploadAbortRef.current = controller
             var options = controller === null ? undefined : { signal: controller.signal }
+            /* 自动重试：只对网络/超时/IO/校验失败重试；409/403 等重试无意义。
+               每次重试沿用同一个 AbortSignal，用户点取消能立刻停。 */
+            var sendWithRetry = function (overwrite) {
+              var state = createRetryState(2)
+              var attempt = function () {
+                return fsApi.upload(dir, file, overwrite, options).catch(function (err) {
+                  if (err && err.name === 'AbortError') throw err
+                  var decision = nextRetry(state, err)
+                  if (decision.action !== 'retry') throw err
+                  if (!aliveRef.current || uploadSeqRef.current !== runId) throw err
+                  state.attempt = decision.attempt
+                  setUploading({
+                    name: file.name,
+                    index: index + 1,
+                    total: files.length,
+                    retrying: decision.attempt,
+                    delayMs: decision.delayMs,
+                    code: decision.code,
+                  })
+                  return new Promise(function (resolve) {
+                    setTimeout(resolve, decision.delayMs)
+                  }).then(attempt)
+                })
+              }
+              return attempt()
+            }
             var send = function (overwrite) {
-              return fsApi.upload(dir, file, overwrite, options).catch(function (err) {
+              return sendWithRetry(overwrite).catch(function (err) {
                 if (err && err.code === 'FS_EXISTS') {
                   var retry = window.confirm(
                     text('fs.confirmOverwrite', '远端已存在同名文件，覆盖？') + '\n' + file.name,
                   )
-                  if (retry) return fsApi.upload(dir, file, true, options)
+                  if (retry) return sendWithRetry(true)
                   return undefined
                 }
                 throw err
@@ -712,15 +789,18 @@ import { formatSize, iconOf } from './core/fs-format.js'
         })
 
         var shown = visibleEntries(entries, visibleCount)
-        /* 滚动到底自动追加一页；按钮是键盘/触屏的兜底入口。 */
+        /* 滚动到底：先把已加载的渲染窗口拉满，再向服务端要下一页。
+           按钮是键盘/触屏的兜底入口。 */
         var onListScroll = function (event) {
-          if (shown.length >= entries.length) return
           var node = event.currentTarget
-          if (node.scrollTop + node.clientHeight >= node.scrollHeight - 80) {
+          if (node.scrollTop + node.clientHeight < node.scrollHeight - 80) return
+          if (visibleCount < entries.length) {
             setVisibleCount(function (value) {
               return nextVisibleCount(value, entries.length, VISIBLE_STEP)
             })
+            return
           }
+          if (hasMore) loadMore()
         }
         var rows = shown.map(function (entry) {
           return h('div', {
@@ -882,7 +962,9 @@ import { formatSize, iconOf } from './core/fs-format.js'
                 h(
                   'span',
                   { key: 't' },
-                  text('fs.uploading', '上传中') +
+                  (Number(uploading.retrying) > 0
+                    ? text('fs.retrying', '重试中') + ' ' + uploading.retrying + '（' + uploading.code + '）'
+                    : text('fs.uploading', '上传中')) +
                     ' ' +
                     uploading.name +
                     '（' +
@@ -910,20 +992,27 @@ import { formatSize, iconOf } from './core/fs-format.js'
           ]),
           h('div', { key: 'body', className: 'tp-fs-body', onScroll: onListScroll }, [
             h(react.Fragment, { key: 'content' }, body),
-            shown.length < entries.length
+            shown.length < entries.length || hasMore
               ? h('button', {
                   key: 'more',
                   type: 'button',
                   className: 'tp-fs-more',
+                  disabled: loadingMore,
                   onClick: function () {
-                    setVisibleCount(function (value) {
-                      return nextVisibleCount(value, entries.length, VISIBLE_STEP)
-                    })
+                    if (shown.length < entries.length) {
+                      setVisibleCount(function (value) {
+                        return nextVisibleCount(value, entries.length, VISIBLE_STEP)
+                      })
+                    } else {
+                      loadMore()
+                    }
                   },
-                }, text('fs.showMore', '显示更多') + '（' + shown.length + ' / ' + entries.length + '）')
+                }, loadingMore
+                  ? text('fs.loadingMore', '载入中…')
+                  : text('fs.showMore', '显示更多') + '（' + shown.length + ' / ' + (total > 0 ? total : entries.length) + '）')
               : null,
           ]),
-          truncated ? h('div', { key: 'note', className: 'tp-fs-note' }, text('fs.truncated', '条目过多，只显示前 2000 个')) : null,
+          truncated ? h('div', { key: 'note', className: 'tp-fs-note' }, text('fs.truncated', '目录过大，仅显示前 20000 项')) : null,
           /* 这里必须包一层带 key 的元素：editorView 本身是 h() 的产物，
              它的 key 在数组里得由自己带——直接放对象进数组 React 会报
              "unique key prop" 警告。 */
