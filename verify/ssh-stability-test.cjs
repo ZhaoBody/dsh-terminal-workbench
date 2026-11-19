@@ -466,6 +466,37 @@ check('屏幕兜底：认证失败 + 本地提示符也判开', () => {
   assert.strictEqual(ssh.disconnectTextAtPrompt(text), true)
 })
 
+check('屏幕兜底：断线文本被硬折行也能判开（现场截图场景）', () => {
+  /* 终端按列宽折行：ssh 的报错被拆成 `... send discon` / `nect: Broken pipe`。
+     逐行匹配会漏判，胶囊停在「已连接」。 */
+  const text = [
+    'H2108:~/zhi/icrane3/build/Debug/install/bin/log_crane_2026-11-19$ client_loop: send discon',
+    'nect: Broken pipe',
+    'ubuntu@ubuntu-pc:~/Documents/deepseek-harness/项目/HY3-02-2103-2110$',
+  ].join('\n')
+  assert.strictEqual(ssh.disconnectTextAtPrompt(text), true)
+})
+
+check('屏幕兜底：认证失败被硬折行也能判开', () => {
+  const text = [
+    'Permission denied (publickey,pass',
+    'word).',
+    'user@pc:~$',
+  ].join('\n')
+  assert.strictEqual(ssh.disconnectTextAtPrompt(text), true)
+})
+
+check('断线文本：整段折行后仍能识别（手输会话兜底）', () => {
+  assert.strictEqual(
+    ssh.disconnectText('client_loop: send discon\nnect: Broken pipe'),
+    true,
+  )
+  assert.strictEqual(
+    ssh.disconnectText('Connection reset by pe\ner'),
+    true,
+  )
+})
+
 function fakeTerm(lines) {
   return {
     buffer: {

@@ -3834,26 +3834,47 @@ window.__ModuleLoader__.load({
        否则翻到很久以前的 "Terminated" 会误判断线。 */
     var SSH_DISCONNECT_WEAK = /^\s*(?:已终止|Terminated|Killed|Hangup|已挂断)\s*$/m
 
+    /**
+     * 终端按列宽**硬折行**：`client_loop: send disconnect: Broken pipe`
+     * 在窄窗口里会被拆成 `... send discon` / `nect: Broken pipe` 两行。
+     * 逐行正则永远命中不了，现场表现就是「ssh 已经退出、胶囊还显示已连接」。
+     * 去掉换行再拼一次，专门给整句被折行兜底（拼接只用于模式匹配，
+     * 不改变任何显示内容）。
+     */
+    function unwrapTerminalText(text) {
+      if (typeof text !== 'string' || text === '') return ''
+      return text.split('\n').join('')
+    }
+
     function authFailureText(text) {
       if (typeof text !== 'string' || text === '') return false
+      var flat = unwrapTerminalText(text)
       for (var index = 0; index < SSH_AUTH_FAILURE_PATTERNS.length; index += 1) {
-        if (SSH_AUTH_FAILURE_PATTERNS[index].test(text)) return true
+        if (SSH_AUTH_FAILURE_PATTERNS[index].test(text) || SSH_AUTH_FAILURE_PATTERNS[index].test(flat)) {
+          return true
+        }
       }
       return false
     }
 
     function strongAuthFailureText(text) {
       if (typeof text !== 'string' || text === '') return false
+      var flat = unwrapTerminalText(text)
       for (var index = 0; index < SSH_AUTH_PROMPT_PATTERNS.length; index += 1) {
-        if (SSH_AUTH_PROMPT_PATTERNS[index].test(text)) return true
+        if (SSH_AUTH_PROMPT_PATTERNS[index].test(text) || SSH_AUTH_PROMPT_PATTERNS[index].test(flat)) {
+          return true
+        }
       }
       return false
     }
 
     function disconnectText(text) {
       if (typeof text !== 'string' || text === '') return false
+      var flat = unwrapTerminalText(text)
       for (var index = 0; index < SSH_DISCONNECT_PATTERNS.length; index += 1) {
-        if (SSH_DISCONNECT_PATTERNS[index].test(text)) return true
+        if (SSH_DISCONNECT_PATTERNS[index].test(text) || SSH_DISCONNECT_PATTERNS[index].test(flat)) {
+          return true
+        }
       }
       var lines = text
         .split('\n')
@@ -3917,12 +3938,19 @@ window.__ModuleLoader__.load({
         }
       }
       var start = Math.max(0, promptStart - 4)
+      /* 折行兜底：把提示符之前的候选行去掉换行再拼一次。窗口窄时
+         `client_loop: send disconnect` / `Permission denied (...)` 会被
+         拆到两行，逐行匹配会漏判。 */
+      var flat = lines.slice(start, promptStart).join('')
       for (var index = start; index < promptStart; index += 1) {
         for (var pattern = 0; pattern < SSH_DISCONNECT_PROMPT_PATTERNS.length; pattern += 1) {
           if (SSH_DISCONNECT_PROMPT_PATTERNS[pattern].test(lines[index])) return true
         }
       }
-      return strongAuthFailureText(lines.slice(start, promptStart).join('\n'))
+      for (var flatPattern = 0; flatPattern < SSH_DISCONNECT_PROMPT_PATTERNS.length; flatPattern += 1) {
+        if (SSH_DISCONNECT_PROMPT_PATTERNS[flatPattern].test(flat)) return true
+      }
+      return strongAuthFailureText(lines.slice(start, promptStart).join('\n')) || strongAuthFailureText(flat)
     }
 
     function looksLikeAuthFailure(tabId) {
