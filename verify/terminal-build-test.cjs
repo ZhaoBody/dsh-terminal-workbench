@@ -54,6 +54,7 @@ test('构建源文件齐全', () => {
     'build.mjs',
     'src/terminal.js',
     'src/fs-panel.js',
+    'src/fs-panel-api.js',
     'src/core/fs-path.js',
     'src/core/fs-format.js',
     'src/core/fs-errors.js',
