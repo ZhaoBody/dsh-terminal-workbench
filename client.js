@@ -432,6 +432,10 @@ window.__ModuleLoader__.load({
       ".tp-search-input{width:180px;height:24px;padding:0 6px;border:1px solid var(--dsw-alias-border-l1,#3f3f46);border-radius:5px;background:transparent;color:inherit;font-size:12px;outline:none}",
       ".tp-search-btn{width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:5px;background:transparent;color:inherit;font-size:12px;cursor:pointer}",
       ".tp-search-btn:hover{background:#ffffff1f}",
+      ".tp-search-toggle[data-active=true]{background:#4f8cff33;color:#9dc0ff}",
+      ".tp-search-count{min-width:42px;text-align:center;font-size:11px;color:#9ca3af;font-variant-numeric:tabular-nums}",
+      ".tp-scroll-bottom{position:absolute;right:16px;bottom:16px;z-index:4;width:28px;height:28px;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,#3f3f46);background:var(--dsw-alias-bg-layer-1,#1b1b1f);color:inherit;box-shadow:0 4px 14px #0000004d;cursor:pointer}",
+      ".tp-scroll-bottom:hover{background:#2a2a31}",
       ".wb-form{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:10px;background:#00000006}",
       ".wb-form-row{display:flex;align-items:center;gap:10px}",
       ".wb-form-label{flex:0 0 96px;font-size:12px;opacity:.72}",
@@ -11812,4 +11816,4 @@ window.__ModuleLoader__.load({
     return module.exports;
   },
 });
-/* chunk-rev: terminal=4995dea6fdac fs-panel=9eb12c1fb7e8 */
+/* chunk-rev: terminal=451fba6bb52b fs-panel=9eb12c1fb7e8 */

@@ -60,6 +60,8 @@ test('构建源文件齐全', () => {
     'src/core/fs-transfer.js',
     'src/core/fs-checksum.js',
     'src/core/fs-tar.js',
+    'src/core/fs-progress.js',
+    'src/core/fs-selection.js',
     'src/log-export.js',
     'src/log-directory-store.js',
     'src/quick-command-runner.js',
@@ -123,7 +125,23 @@ test('源码：快捷指令执行前后恢复终端焦点', () => {
   assert.match(source, /runQuick\(item\)\.finally\(focusTerminal\)/)
 })
 
-/* 7. 产物侧：上面的能力必须真的进了 chunk，而不是只在源码里。 */
+/* 7. 搜索增强：大小写/全词/正则开关、命中计数、回到底部。 */
+test('源码：搜索支持大小写/全词/正则与命中计数', () => {
+  assert.match(source, /searchCase/)
+  assert.match(source, /searchWord/)
+  assert.match(source, /searchRegex/)
+  assert.match(source, /onDidChangeResults/)
+  assert.match(source, /tp-search-count/)
+  assert.match(source, /tp-scroll-bottom/)
+})
+
+test('产物：搜索开关与回到底部真的进了 chunk', () => {
+  for (const marker of ['tp-search-count', 'tp-scroll-bottom', 'onDidChangeResults']) {
+    assert.ok(chunk.includes(marker), `client.terminal.js 应包含 ${marker}`)
+  }
+})
+
+/* 8. 产物侧：上面的能力必须真的进了 chunk，而不是只在源码里。 */
 test('产物：包含主题、句柄、分段输入与焦点恢复', () => {
   for (const marker of [
     '__dshTerminalWorkbenchThemes',

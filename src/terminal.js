@@ -395,6 +395,12 @@ function TerminalScreen(props) {
   const [quickbarHeight, setQuickbarHeight] = React.useState(readQuickbarHeight)
   const [searchOpen, setSearchOpen] = React.useState(false)
   const [query, setQuery] = React.useState('')
+  const [searchCase, setSearchCase] = React.useState(false)
+  const [searchRegex, setSearchRegex] = React.useState(false)
+  const [searchWord, setSearchWord] = React.useState(false)
+  const [searchResults, setSearchResults] = React.useState(null)
+  const [atBottom, setAtBottom] = React.useState(true)
+  const atBottomRef = React.useRef(true)
   const searchInput = React.useRef(null)
 
   const pendingInput = React.useRef()
@@ -432,13 +438,32 @@ function TerminalScreen(props) {
       console.warn('[terminal-plus] WebGL 渲染器不可用，回退 DOM 渲染：', error)
     }
 
+    let resultsSub
     try {
       const searchAddon = new SearchAddon()
       xterm.loadAddon(searchAddon)
       search.current = searchAddon
+      resultsSub = searchAddon.onDidChangeResults((event) => {
+        if (!mounted.current) return
+        setSearchResults(
+          event.resultCount > 0
+            ? { index: event.resultIndex + 1, count: event.resultCount }
+            : { index: 0, count: 0 },
+        )
+      })
     } catch (error) {
       console.warn('[terminal-plus] Search addon 加载失败：', error)
     }
+
+    /* 滚到历史里时给一个「回到底部」入口；用 ref 去重，避免每滚一行都 setState。 */
+    const scrollSub = xterm.onScroll(() => {
+      const buffer = xterm.buffer.active
+      const bottom = buffer.viewportY >= buffer.baseY
+      if (bottom !== atBottomRef.current) {
+        atBottomRef.current = bottom
+        if (mounted.current) setAtBottom(bottom)
+      }
+    })
 
     try {
       xterm.loadAddon(
@@ -564,6 +589,8 @@ function TerminalScreen(props) {
       window.removeEventListener(SETTINGS_EVENT, onSettings)
       window.removeEventListener(__twbReadyEv, __twbApplyTheme)
       selectionSub.dispose()
+      resultsSub?.dispose()
+      scrollSub.dispose()
       input.dispose()
       if (pendingInput.current !== undefined) {
         window.clearTimeout(pendingInput.current)
@@ -694,13 +721,48 @@ function TerminalScreen(props) {
     }
   }, [searchOpen])
 
+  /* 搜索选项：区分大小写 / 正则 / 全词 + 命中高亮。 */
+  const searchOptions = () => ({
+    caseSensitive: searchCase,
+    regex: searchRegex,
+    wholeWord: searchWord,
+    decorations: {
+      matchBackground: '#4f8cff33',
+      matchOverviewRuler: '#4f8cff',
+      activeMatchBackground: '#ffb86b66',
+      activeMatchColorOverviewRuler: '#ffb86b',
+    },
+  })
+
   /* 搜索命中导航：向 SearchAddon 要下一处/上一处。 */
   const runSearch = (backwards) => {
     const addon = search.current
     if (addon === undefined || query === '') return
-    if (backwards) addon.findPrevious(query)
-    else addon.findNext(query)
+    try {
+      if (backwards) addon.findPrevious(query, searchOptions())
+      else addon.findNext(query, searchOptions())
+    } catch (error) {
+      /* 正则写到一半（例如 `[`）是常态，不弹错，结果数归零即可。 */
+      setSearchResults({ index: 0, count: 0 })
+    }
   }
+
+  /* 边输边搜：增量命中只扩选不跳屏，结果数由 onDidChangeResults 回填。 */
+  React.useEffect(() => {
+    if (!searchOpen) return
+    const addon = search.current
+    if (addon === undefined) return
+    if (query === '') {
+      addon.clearDecorations()
+      setSearchResults(null)
+      return
+    }
+    try {
+      addon.findNext(query, { ...searchOptions(), incremental: true })
+    } catch (error) {
+      setSearchResults({ index: 0, count: 0 })
+    }
+  }, [searchOpen, query, searchCase, searchRegex, searchWord])
 
     /* 日志动作只监听当前标签；不支持/失败/取消均不标记为成功。 */
   React.useEffect(() => {
@@ -950,11 +1012,72 @@ function TerminalScreen(props) {
               }
             },
           }),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'tp-search-btn tp-search-toggle',
+              'data-active': searchCase ? 'true' : undefined,
+              title: '区分大小写',
+              'aria-label': '区分大小写',
+              'aria-pressed': searchCase,
+              onClick: () => setSearchCase((value) => !value),
+            },
+            'Aa',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'tp-search-btn tp-search-toggle',
+              'data-active': searchWord ? 'true' : undefined,
+              title: '全词匹配',
+              'aria-label': '全词匹配',
+              'aria-pressed': searchWord,
+              onClick: () => setSearchWord((value) => !value),
+            },
+            'W',
+          ),
+          h(
+            'button',
+            {
+              type: 'button',
+              className: 'tp-search-btn tp-search-toggle',
+              'data-active': searchRegex ? 'true' : undefined,
+              title: '正则表达式',
+              'aria-label': '正则表达式',
+              'aria-pressed': searchRegex,
+              onClick: () => setSearchRegex((value) => !value),
+            },
+            '.*',
+          ),
+          h(
+            'span',
+            { className: 'tp-search-count', 'aria-live': 'polite' },
+            searchResults === null
+              ? ''
+              : searchResults.count === 0
+                ? '无命中'
+                : searchResults.index + '/' + searchResults.count,
+          ),
           h('button', { type: 'button', className: 'tp-search-btn', onClick: () => runSearch(true), 'aria-label': '上一处' }, '↑'),
           h('button', { type: 'button', className: 'tp-search-btn', onClick: () => runSearch(false), 'aria-label': '下一处' }, '↓'),
           h('button', { type: 'button', className: 'tp-search-btn', onClick: () => setSearchOpen(false), 'aria-label': '关闭搜索' }, '×'),
         )
       : null,
+    atBottom
+      ? null
+      : h(
+          'button',
+          {
+            type: 'button',
+            className: 'tp-scroll-bottom',
+            title: '回到底部',
+            'aria-label': '回到底部',
+            onClick: () => terminal.current?.scrollToBottom(),
+          },
+          '↓',
+        ),
   )
 }
 
