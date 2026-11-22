@@ -6,9 +6,10 @@ import {
   basenamePosixPath as baseNameOf,
 } from './core/fs-path.js'
 import { formatSize, iconOf } from './core/fs-format.js'
-import { classifyFsError } from './core/fs-errors.js'
+import { classifyFsError, classifyHttpStatus } from './core/fs-errors.js'
 import { createRetryState, mergePage, nextRetry, planUpload } from './core/fs-transfer.js'
 import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
+import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } from './core/fs-progress.js'
 
     /**
      * dsh-terminal-workbench — 文件面板（前端抽屉）。
@@ -185,6 +186,222 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
       return json
     }
 
+    /** 把宿主/网关返回的错误体统一成带 code 的 Error。 */
+    function uploadErrorOf(status, text) {
+      var json = null
+      try {
+        json = JSON.parse(text)
+      } catch (error) {
+        json = null
+      }
+      if (json !== null && json !== undefined && json.ok === false) {
+        var coded = new Error(
+          (json.error === undefined ? '上传失败' : String(json.error)) +
+            (json.code === undefined ? '' : '（' + json.code + '）'),
+        )
+        coded.code = json.code
+        return coded
+      }
+      var code = classifyHttpStatus(status)
+      var error = new Error('上传失败（HTTP ' + status + '）')
+      if (code !== '') error.code = code
+      return error
+    }
+
+    /**
+     * XHR 上传：只有 `xhr.upload.onprogress` 能在浏览器里拿到真实已发送字节。
+     * fetch 的请求体没有可移植的进度事件（ReadableStream 请求体在 Chromium
+     * 里仍要求 duplex 且受 CORS/HTTP2 限制），所以这里用 XHR，响应仍是 JSON。
+     */
+    function uploadWithXhr(url, file, opts) {
+      return new Promise(function (resolve, reject) {
+        var xhr = new XMLHttpRequest()
+        var settled = false
+        var onAbort = function () {
+          try { xhr.abort() } catch (error) { /* 已结束 */ }
+        }
+        var cleanup = function () {
+          if (opts.signal !== undefined && opts.signal !== null && typeof opts.signal.removeEventListener === 'function') {
+            opts.signal.removeEventListener('abort', onAbort)
+          }
+        }
+        var finish = function (fn, value) {
+          if (settled) return
+          settled = true
+          cleanup()
+          fn(value)
+        }
+        var progress = function (loaded, total) {
+          if (typeof opts.onProgress !== 'function') return
+          try { opts.onProgress(loaded, total) } catch (error) { /* UI 回调失败不影响传输 */ }
+        }
+
+        xhr.open('POST', url, true)
+        xhr.setRequestHeader('content-type', 'application/octet-stream')
+        if (xhr.upload !== undefined && xhr.upload !== null) {
+          xhr.upload.onprogress = function (event) {
+            if (event !== null && event !== undefined && event.lengthComputable === true) {
+              progress(event.loaded, event.total)
+            }
+          }
+        }
+        xhr.onload = function () {
+          var json = null
+          try {
+            json = JSON.parse(xhr.responseText)
+          } catch (error) {
+            json = null
+          }
+          if (xhr.status >= 200 && xhr.status < 300 && json !== null && json !== undefined && json.ok === true) {
+            progress(Number(file.size) || 0, Number(file.size) || 0)
+            finish(resolve, json)
+            return
+          }
+          finish(reject, uploadErrorOf(xhr.status, xhr.responseText))
+        }
+        xhr.onerror = function () {
+          var error = new Error('网络请求失败：上传连接中断')
+          error.code = 'FS_NETWORK'
+          finish(reject, error)
+        }
+        xhr.ontimeout = function () {
+          var error = new Error('上传超时')
+          error.name = 'TimeoutError'
+          error.code = 'FS_TIMEOUT'
+          finish(reject, error)
+        }
+        xhr.onabort = function () {
+          var error = new Error('上传已取消')
+          error.name = 'AbortError'
+          finish(reject, error)
+        }
+        if (opts.signal !== undefined && opts.signal !== null && typeof opts.signal.addEventListener === 'function') {
+          if (opts.signal.aborted === true) {
+            onAbort()
+            return
+          }
+          opts.signal.addEventListener('abort', onAbort, { once: true })
+        }
+        try {
+          xhr.send(file)
+        } catch (error) {
+          finish(reject, error)
+        }
+      })
+    }
+
+    /** 没有 XHR 的环境（测试 / 极老浏览器）退回 fetch：没有逐段进度，只在首尾回调。 */
+    function uploadWithFetch(url, file, opts) {
+      var init = {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream' },
+        body: file,
+      }
+      if (opts.signal !== undefined && opts.signal !== null) init.signal = opts.signal
+      var size = Number(file.size) || 0
+      if (typeof opts.onProgress === 'function') opts.onProgress(0, size)
+      return fetch(url, init).then(function (response) {
+        /* 优先用 json()：测试替身与部分 polyfill 只实现它；浏览器两者都有。 */
+        var body =
+          typeof response.json === 'function'
+            ? response.json().then(
+                function (json) { return { json: json, text: '' } },
+                function () { return { json: null, text: '' } },
+              )
+            : response.text().then(function (text) {
+                var json = null
+                try {
+                  json = JSON.parse(text)
+                } catch (error) {
+                  json = null
+                }
+                return { json: json, text: text }
+              })
+        return body.then(function (parsed) {
+          if (parsed.json !== null && parsed.json !== undefined && parsed.json.ok === true) {
+            if (typeof opts.onProgress === 'function') opts.onProgress(size, size)
+            return parsed.json
+          }
+          throw uploadErrorOf(
+            response.status,
+            parsed.json !== null && parsed.json !== undefined ? JSON.stringify(parsed.json) : parsed.text,
+          )
+        })
+      })
+    }
+
+    /**
+     * 带进度的下载：fetch + ReadableStream 逐段读，边读边更新进度与 SHA-256。
+     *
+     * 只在 ≤ MAX_VERIFY_BYTES 的校验路径使用——大文件仍然走浏览器直链，
+     * 不把几百 MB 读进标签页内存。总字节优先取 `Content-Length`，拿不到时
+     * 退回调用方给的远端 size；两者都没有就返回 total=0，UI 显示不确定进度。
+     *
+     * @param {string} url
+     * @param {{signal?: AbortSignal, hasher?: {update: Function}, expectedSize?: number, onProgress?: Function}} [opts]
+     * @returns {Promise<{blob: Blob, loaded: number, total: number}>}
+     */
+    async function downloadBlobWithProgress(url, opts) {
+      var options = opts || {}
+      var init = {}
+      if (options.signal !== undefined && options.signal !== null) init.signal = options.signal
+      var response = await fetch(url, init)
+      if (response.ok !== true) {
+        var text = ''
+        try { text = await response.text() } catch (error) { text = '' }
+        var json = null
+        try { json = JSON.parse(text) } catch (error) { json = null }
+        var code = json !== null && json !== undefined && json.code !== undefined ? json.code : classifyHttpStatus(response.status)
+        var error = new Error(
+          json !== null && json !== undefined && json.error !== undefined
+            ? String(json.error)
+            : '下载失败（HTTP ' + response.status + '）',
+        )
+        if (code !== '') error.code = code
+        throw error
+      }
+      var headerTotal =
+        response.headers !== undefined &&
+        response.headers !== null &&
+        typeof response.headers.get === 'function'
+          ? Number(response.headers.get('content-length'))
+          : NaN
+      var expected = Number(options.expectedSize)
+      var total = Number.isFinite(headerTotal) && headerTotal > 0
+        ? headerTotal
+        : Number.isFinite(expected) && expected > 0
+          ? expected
+          : 0
+      var report = typeof options.onProgress === 'function' ? options.onProgress : null
+      var reader =
+        response.body !== null && response.body !== undefined && typeof response.body.getReader === 'function'
+          ? response.body.getReader()
+          : null
+      if (reader === null) {
+        var blob = await response.blob()
+        if (options.hasher !== undefined && options.hasher !== null) {
+          options.hasher.update(new Uint8Array(await blob.arrayBuffer()))
+        }
+        if (report !== null) report(blob.size, blob.size)
+        return { blob: blob, loaded: blob.size, total: blob.size }
+      }
+      var chunks = []
+      var loaded = 0
+      for (;;) {
+        var step = await reader.read()
+        if (step.done === true) break
+        var chunk = step.value
+        chunks.push(chunk)
+        loaded += chunk.byteLength
+        if (options.hasher !== undefined && options.hasher !== null) options.hasher.update(new Uint8Array(chunk))
+        if (report !== null) report(loaded, total || loaded)
+      }
+      var result = new Blob(chunks, {
+        type: response.headers.get('content-type') || 'application/octet-stream',
+      })
+      return { blob: result, loaded: loaded, total: total || loaded }
+    }
+
     var fsApi = {
       remotes: function () { return callApi('GET', '/remotes') },
       /* 登记当前 SSH 书签的连接：宿主只放内存，面板随后就能按别名连 SFTP。 */
@@ -209,7 +426,8 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
       /* 单文件 SHA-256：宿主流式算，不把文件读进前端。 */
       hash: function (path, options) { return callApi('GET', '/hash', { path: path }, options) },
       /* 上传走原始二进制体：文件不经过 JSON/base64，内存占用与文件大小无关。
-         options.sha256 是源文件摘要；宿主边收边算，不一致就拒绝发布。 */
+         options.sha256 是源文件摘要；宿主边收边算，不一致就拒绝发布。
+         options.onProgress(loaded, total) 在浏览器里由 XHR 逐段回调。 */
       upload: function (dir, file, overwrite, options) {
         var opts = options || {}
         var url =
@@ -219,29 +437,8 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
           encodeURIComponent(file.name) +
           (overwrite === true ? '&overwrite=1' : '') +
           (typeof opts.sha256 === 'string' && opts.sha256 !== '' ? '&sha256=' + encodeURIComponent(opts.sha256) : '')
-        var init = {
-          method: 'POST',
-          headers: { 'content-type': 'application/octet-stream' },
-          body: file,
-        }
-        if (opts.signal !== undefined && opts.signal !== null) init.signal = opts.signal
-        return fetch(url, init).then(function (response) {
-          return response.json().then(function (json) {
-            if (json === null || json === undefined || json.ok !== true) {
-              var suffix = json === null || json === undefined || json.code === undefined ? '' : '（' + json.code + '）'
-              var message =
-                json === null || json === undefined
-                  ? '上传失败（HTTP ' + response.status + '）'
-                  : json.error === undefined
-                    ? '上传失败（HTTP ' + response.status + '）'
-                    : json.error
-              var error = new Error(message + suffix)
-              error.code = json === null || json === undefined ? undefined : json.code
-              throw error
-            }
-            return json
-          })
-        })
+        if (typeof XMLHttpRequest === 'function') return uploadWithXhr(url, file, opts)
+        return uploadWithFetch(url, file, opts)
       },
       /* 下载直接用浏览器导航：由宿主流式回传，前端不把整文件读进内存。
          archive=true 时宿主把目录打成 tar.gz。 */
@@ -305,7 +502,7 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
         var editorState = react.useState(null)
         var busyState = react.useState(false)
         /* 上传进度：{ name, index, total, phase, retrying, code }；null 表示空闲。 */
-        var uploadingState = react.useState(null)
+        var transferState = react.useState(null)
         /* 操作结果提示（校验通过、已开始打包下载等）；与红色 error 分开。 */
         var noticeState = react.useState('')
         /* 隐藏的 <input type=file>：点「上传」按钮时由代码触发。 */
@@ -339,8 +536,8 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
         var setEditor = editorState[1]
         var busy = busyState[0]
         var setBusy = busyState[1]
-        var uploading = uploadingState[0]
-        var setUploading = uploadingState[1]
+        var transfer = transferState[0]
+        var setTransfer = transferState[1]
         var notice = noticeState[0]
         var setNotice = noticeState[1]
 
@@ -352,15 +549,15 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
         /* 当前目录请求的取消句柄：新请求先取消旧请求，卸载时一并取消。 */
         var abortRef = react.useRef(null)
         /* 当前上传的取消句柄。 */
-        var uploadAbortRef = react.useRef(null)
+        var transferAbortRef = react.useRef(null)
         /* 上传批次序号：取消后立刻重传时，旧批次的回调不能再改新批次的 UI。 */
-        var uploadSeqRef = react.useRef(0)
+        var transferSeqRef = react.useRef(0)
         react.useEffect(function () {
           aliveRef.current = true
           return function () {
             aliveRef.current = false
             abortQuietly(abortRef.current)
-            abortQuietly(uploadAbortRef.current)
+            abortQuietly(transferAbortRef.current)
           }
         }, [])
 
@@ -673,12 +870,28 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
           setTimeout(function () { URL.revokeObjectURL(url) }, 30000)
         }
 
+        /** 传输状态里的公共进度字段：百分比、速率、剩余时间。 */
+        var progressFields = function (meter, loaded, bytesTotal) {
+          var total = Number(bytesTotal) > 0 ? Number(bytesTotal) : 0
+          var done = Number(loaded) > 0 ? Number(loaded) : 0
+          var rate = meter === null ? 0 : meter.rate()
+          var eta = rate > 0 && total > done ? (total - done) / rate : 0
+          return {
+            loaded: done,
+            bytesTotal: total,
+            percent: percentOf(done, total),
+            speed: formatRate(rate),
+            eta: formatEta(eta),
+          }
+        }
+
         /**
          * 下载单文件。
          *
-         * ≤ MAX_VERIFY_BYTES：整读成 Blob，本地算 SHA-256 与宿主 `/hash` 比对，
-         * 一致才落盘——这是唯一能证明"浏览器拿到的字节 = 远端文件"的方式。
-         * 更大的文件走直链（不占前端内存），只显示远端摘要供人工核对。
+         * ≤ MAX_VERIFY_BYTES：流式读成 Blob，边读边算 SHA-256 并回报进度，
+         * 读完与宿主 `/hash` 比对，一致才落盘——这是唯一能证明"浏览器拿到的
+         * 字节 = 远端文件"的方式。更大的文件走直链（不占前端内存），只显示
+         * 远端摘要供人工核对。
          */
         var downloadEntry = function (entry) {
           if (entry.type !== 'file') return
@@ -710,30 +923,59 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
             return
           }
 
+          var controller = typeof AbortController === 'function' ? new AbortController() : null
+          var runId = transferSeqRef.current + 1
+          transferSeqRef.current = runId
+          transferAbortRef.current = controller
+          var meter = createSpeedMeter({ windowMs: 3000 })
+          var lastEmit = 0
+          var bytesTotal = Number.isFinite(size) && size > 0 ? size : 0
+          var emit = function (loaded, totalBytes) {
+            if (!aliveRef.current || transferSeqRef.current !== runId) return
+            setTransfer(
+              Object.assign(
+                {
+                  kind: 'download',
+                  name: entry.name,
+                  index: 1,
+                  total: 1,
+                  phase: 'downloading',
+                  retrying: 0,
+                  label: '',
+                  batch: null,
+                },
+                progressFields(meter, loaded, totalBytes),
+              ),
+            )
+          }
+          var hasher = createSha256()
           setBusy(true)
-          setNotice(text('fs.downloading', '下载并校验中…'))
-          fetch(fsApi.downloadUrl(target))
-            .then(function (response) {
-              if (response.ok !== true) {
-                var error = new Error('下载失败（HTTP ' + response.status + '）')
-                error.code = 'FS_IO_ERROR'
-                throw error
-              }
-              return response.blob()
-            })
-            .then(function (blob) {
-              return blob.arrayBuffer().then(function (buffer) {
-                var hasher = createSha256()
-                hasher.update(new Uint8Array(buffer))
-                var local = hasher.digest()
-                return fsApi.hash(target).then(function (json) {
-                  return { blob: blob, local: local, remote: String(json.sha256 || '') }
-                })
+          setNotice('')
+          emit(0, bytesTotal)
+          downloadBlobWithProgress(fsApi.downloadUrl(target), {
+            signal: controller === null ? undefined : controller.signal,
+            hasher: hasher,
+            expectedSize: size,
+            onProgress: function (loaded, totalBytes) {
+              meter.sample(loaded)
+              var now = Date.now()
+              if (now - lastEmit < 120 && loaded < totalBytes) return
+              lastEmit = now
+              emit(loaded, totalBytes)
+            },
+          })
+            .then(function (result) {
+              if (!aliveRef.current || transferSeqRef.current !== runId) return undefined
+              var local = hasher.digest()
+              return fsApi.hash(target).then(function (json) {
+                return { blob: result.blob, local: local, remote: String(json.sha256 || '') }
               })
             })
             .then(function (result) {
-              if (!aliveRef.current) return
+              if (!aliveRef.current || transferSeqRef.current !== runId || result === undefined) return
+              transferAbortRef.current = null
               setBusy(false)
+              setTransfer(null)
               if (!hashEquals(result.local, result.remote)) {
                 setNotice('')
                 setError(
@@ -750,9 +992,15 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
               setNotice(text('fs.checksumOk', '下载校验通过') + '：SHA-256 ' + shortHash(result.local, 12) + '…')
             })
             .catch(function (err) {
-              if (!aliveRef.current) return
+              if (!aliveRef.current || transferSeqRef.current !== runId) return
+              transferAbortRef.current = null
               setBusy(false)
+              setTransfer(null)
               setNotice('')
+              if (err && err.name === 'AbortError') {
+                setError(text('fs.downloadCancelled', '已取消下载'))
+                return
+              }
               fail(err)
             })
         }
@@ -768,10 +1016,11 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
 
         /* ---------- 上传 ----------
            逐个文件串行传：并行上传会让进度条和错误归属都变乱。
-           同名先按当前清单确认再传；清单之外的同名文件由宿主 409 兜底。 */
-        var cancelUpload = function () {
-          abortQuietly(uploadAbortRef.current)
-          uploadAbortRef.current = null
+           同名先按当前清单确认再传；清单之外的同名文件由宿主 409 兜底。
+           单个文件失败不再中止整批：记录失败项继续传后面的，结束后可一键重试。 */
+        var cancelTransfer = function () {
+          abortQuietly(transferAbortRef.current)
+          transferAbortRef.current = null
         }
 
         /**
@@ -783,37 +1032,102 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
         var runUploadQueue = function (tasks, meta) {
           if (!Array.isArray(tasks) || tasks.length === 0) return
           /* 正常 UI 在上传中会禁用按钮；这里再兜一层，防止旧批次继续占着连接。 */
-          abortQuietly(uploadAbortRef.current)
+          abortQuietly(transferAbortRef.current)
           var index = 0
           var total = tasks.length
-          var runId = uploadSeqRef.current + 1
-          uploadSeqRef.current = runId
+          var runId = transferSeqRef.current + 1
+          transferSeqRef.current = runId
           var label = meta && meta.label !== undefined ? String(meta.label) : ''
+          /* 同名策略整批只问一次：几十个文件逐个弹窗，用户只会一路乱点。 */
+          var overwritePolicy = null
+          var failures = []
+          var batchItems = tasks.map(function (task) {
+            var size = task !== null && task.file !== null && task.file !== undefined ? Number(task.file.size) : 0
+            return { size: Number.isFinite(size) && size > 0 ? size : 0, loaded: 0, status: 'pending' }
+          })
 
           var progress = function (task, extra) {
             var state = {
+              kind: 'upload',
               name: task.name,
-              index: index + 1,
+              index: Math.min(index + 1, total),
               total: total,
               retrying: 0,
               label: label,
+              loaded: 0,
+              bytesTotal: 0,
+              percent: null,
+              speed: '',
+              eta: '',
+              batch: batchProgress(batchItems),
             }
             if (extra !== undefined) Object.assign(state, extra)
-            setUploading(state)
+            if (state.percent === undefined || state.percent === null) {
+              state.percent = percentOf(state.loaded, state.bytesTotal)
+            }
+            setTransfer(state)
+          }
+
+          var finish = function () {
+            transferAbortRef.current = null
+            setBusy(false)
+            refresh()
+            if (failures.length === 0) {
+              setTransfer(null)
+              setNotice(text('fs.uploadDone', '上传完成') + '：' + total + ' 个文件')
+              return
+            }
+            setTransfer({
+              kind: 'upload',
+              phase: 'failed',
+              name: '',
+              index: total,
+              total: total,
+              retrying: 0,
+              label: label,
+              loaded: 0,
+              bytesTotal: 0,
+              percent: null,
+              speed: '',
+              eta: '',
+              batch: batchProgress(batchItems),
+              failures: failures,
+            })
+            fail(failures[0].error)
+            setNotice(
+              text('fs.batchFailed', '部分文件上传失败') +
+                '：' +
+                failures.length +
+                '/' +
+                total +
+                '，' +
+                text('fs.retryFailedHint', '可点「重试失败项」只重传这些文件'),
+            )
+          }
+
+          var skipCurrent = function () {
+            batchItems[index].status = 'skipped'
+            batchItems[index].loaded = 0
+            index += 1
+            run()
           }
 
           var run = function () {
-            if (!aliveRef.current || uploadSeqRef.current !== runId) return
+            if (!aliveRef.current || transferSeqRef.current !== runId) return
             if (index >= total) {
-              uploadAbortRef.current = null
-              setUploading(null)
-              setBusy(false)
-              refresh()
+              finish()
               return
             }
             var task = tasks[index]
             var file = task.file
-            progress(task, { phase: 'checking' })
+            var size = file !== null && file !== undefined ? Number(file.size) : 0
+            var bytesTotal = Number.isFinite(size) && size > 0 ? size : 0
+            var meter = createSpeedMeter({ windowMs: 3000 })
+            var lastEmit = 0
+            batchItems[index].status = 'uploading'
+            batchItems[index].loaded = 0
+            progress(task, { phase: 'checking', loaded: 0, bytesTotal: bytesTotal, percent: 0 })
+
             /* 先按当前目录清单预判同名：确认后再传，避免整份文件传完才收到
                409、用户点“覆盖”又从头传一遍。清单被截断或期间新增同名文件时，
                下面的 409 兜底仍然有效。目录上传的目标不在当前清单里，跳过预判。 */
@@ -824,28 +1138,53 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
               })
             }
             if (exists) {
-              var ok = window.confirm(
-                text('fs.confirmOverwrite', '远端已存在同名文件，覆盖？') + '\n' + task.name,
-              )
-              if (!ok) {
-                index += 1
-                run()
+              if (overwritePolicy === 'skip') {
+                skipCurrent()
+                return
+              }
+              if (overwritePolicy === null) {
+                var ok = window.confirm(
+                  text('fs.confirmOverwrite', '远端已存在同名文件，覆盖？') +
+                    '\n' +
+                    task.name +
+                    '\n\n' +
+                    text('fs.overwriteBatchNote', '本次批次后续同名文件将沿用此选择。'),
+                )
+                overwritePolicy = ok ? 'overwrite' : 'skip'
+              }
+              if (overwritePolicy === 'skip') {
+                skipCurrent()
                 return
               }
             }
+
             /* 每个文件一个取消句柄：用户点“取消”只中止当前文件，
                队列不再继续；宿主侧会因请求中断把临时文件清掉。 */
             var controller = typeof AbortController === 'function' ? new AbortController() : null
-            uploadAbortRef.current = controller
-            var options = {}
+            transferAbortRef.current = controller
+            var options = {
+              onProgress: function (loaded, totalBytes) {
+                if (!aliveRef.current || transferSeqRef.current !== runId) return
+                var value = Number(loaded) > 0 ? Number(loaded) : 0
+                var all = Number(totalBytes) > 0 ? Number(totalBytes) : bytesTotal
+                meter.sample(value)
+                batchItems[index].loaded = value
+                var now = Date.now()
+                if (now - lastEmit < 120 && value < all) return
+                lastEmit = now
+                progress(
+                  task,
+                  Object.assign({ phase: 'uploading', retrying: 0 }, progressFields(meter, value, all)),
+                )
+              },
+            }
             if (controller !== null) options.signal = controller.signal
 
             /* 小文件先算本地摘要：宿主边收边算并比对，不一致直接拒绝发布。
                读不出内容（老浏览器/权限异常）就跳过校验，不阻塞上传。 */
             var prepare = Promise.resolve('')
-            var size = Number(file.size)
             if (Number.isFinite(size) && size <= MAX_VERIFY_BYTES && typeof file.arrayBuffer === 'function') {
-              progress(task, { phase: 'hashing' })
+              progress(task, { phase: 'hashing', loaded: 0, bytesTotal: bytesTotal, percent: 0 })
               prepare = file
                 .arrayBuffer()
                 .then(function (buffer) {
@@ -858,9 +1197,9 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
 
             prepare
               .then(function (sha256) {
-                if (!aliveRef.current || uploadSeqRef.current !== runId) return undefined
+                if (!aliveRef.current || transferSeqRef.current !== runId) return undefined
                 if (sha256 !== '') options.sha256 = sha256
-                progress(task, { phase: 'uploading' })
+                progress(task, { phase: 'uploading', loaded: 0, bytesTotal: bytesTotal, percent: 0 })
                 /* 自动重试：只对网络/超时/IO/校验失败重试；409/403 等重试无意义。
                    每次重试沿用同一个 AbortSignal，用户点取消能立刻停。 */
                 var sendWithRetry = function (overwrite) {
@@ -870,13 +1209,20 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
                       if (err && err.name === 'AbortError') throw err
                       var decision = nextRetry(state, err)
                       if (decision.action !== 'retry') throw err
-                      if (!aliveRef.current || uploadSeqRef.current !== runId) throw err
+                      if (!aliveRef.current || transferSeqRef.current !== runId) throw err
                       state.attempt = decision.attempt
+                      meter.reset()
+                      batchItems[index].loaded = 0
                       progress(task, {
                         phase: 'uploading',
                         retrying: decision.attempt,
                         delayMs: decision.delayMs,
                         code: decision.code,
+                        loaded: 0,
+                        bytesTotal: bytesTotal,
+                        percent: 0,
+                        speed: '',
+                        eta: '',
                       })
                       return new Promise(function (resolve) {
                         setTimeout(resolve, decision.delayMs)
@@ -888,17 +1234,27 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
                 var send = function (overwrite) {
                   return sendWithRetry(overwrite).catch(function (err) {
                     if (err && err.code === 'FS_EXISTS') {
-                      var retry = window.confirm(
-                        text('fs.confirmOverwrite', '远端已存在同名文件，覆盖？') + '\n' + task.name,
-                      )
-                      if (retry) return sendWithRetry(true)
+                      if (overwritePolicy === null) {
+                        var retry = window.confirm(
+                          text('fs.confirmOverwrite', '远端已存在同名文件，覆盖？') +
+                            '\n' +
+                            task.name +
+                            '\n\n' +
+                            text('fs.overwriteBatchNote', '本次批次后续同名文件将沿用此选择。'),
+                        )
+                        overwritePolicy = retry ? 'overwrite' : 'skip'
+                      }
+                      if (overwritePolicy === 'overwrite') return sendWithRetry(true)
+                      skipCurrent()
                       return undefined
                     }
                     throw err
                   })
                 }
                 return send(exists).then(function (json) {
-                  if (!aliveRef.current || uploadSeqRef.current !== runId) return
+                  if (!aliveRef.current || transferSeqRef.current !== runId) return
+                  /* 已按“跳过”处理：不要把它记成完成。 */
+                  if (json === undefined) return
                   /* 宿主返回实际收到的摘要；旧宿主不返回则跳过这层核对。 */
                   if (
                     sha256 !== '' &&
@@ -914,25 +1270,40 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
                     mismatch.code = 'FS_CHECKSUM_MISMATCH'
                     throw mismatch
                   }
-                  uploadAbortRef.current = null
+                  transferAbortRef.current = null
+                  batchItems[index].status = 'done'
+                  batchItems[index].loaded = bytesTotal
                   index += 1
                   run()
                 })
               })
               .catch(function (err) {
-                if (!aliveRef.current || uploadSeqRef.current !== runId) return
-                uploadAbortRef.current = null
-                setUploading(null)
-                setBusy(false)
+                if (!aliveRef.current || transferSeqRef.current !== runId) return
+                transferAbortRef.current = null
                 if (err && err.name === 'AbortError') {
+                  setTransfer(null)
+                  setBusy(false)
                   setError(text('fs.uploadCancelled', '已取消上传'))
                   return
                 }
-                fail(err)
+                /* 单文件失败不拖垮整批：记录后继续，结束后统一汇总与重试。 */
+                batchItems[index].status = 'failed'
+                batchItems[index].loaded = 0
+                failures.push({ task: task, error: err })
+                index += 1
+                run()
               })
           }
           setBusy(true)
           run()
+        }
+
+        var retryFailedTransfer = function () {
+          if (transfer === null || transfer.phase !== 'failed' || !Array.isArray(transfer.failures)) return
+          var retryTasks = transfer.failures.map(function (item) { return item.task })
+          setError('')
+          setNotice('')
+          runUploadQueue(retryTasks, { label: transfer.label })
         }
 
         var uploadFiles = function (files) {
@@ -984,7 +1355,7 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
               return
             }
             var rel = dirs[cursor]
-            setUploading({ name: rel, index: cursor + 1, total: dirs.length, retrying: 0, phase: 'mkdir' })
+            setTransfer({ name: rel, index: cursor + 1, total: dirs.length, retrying: 0, phase: 'mkdir' })
             fsApi
               .mkdir(makeRemotePath(cwd.alias, joinRemotePath(basePath, rel)))
               .then(function () {
@@ -994,7 +1365,7 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
               })
               .catch(function (err) {
                 if (!aliveRef.current) return
-                setUploading(null)
+                setTransfer(null)
                 setBusy(false)
                 fail(err)
               })
@@ -1176,15 +1547,38 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
           aliasOptions.push(cwd.alias)
         }
 
-        /* 上传进度条的阶段文案：建目录 / 算校验和 / 上传 / 重试。 */
-        var uploadPhaseText = function () {
-          if (uploading === null) return ''
-          if (uploading.phase === 'mkdir') return text('fs.mkdirProgress', '创建目录')
-          if (uploading.phase === 'hashing') return text('fs.hashing', '计算校验和')
-          if (Number(uploading.retrying) > 0) {
-            return text('fs.retrying', '重试中') + ' ' + uploading.retrying + '（' + uploading.code + '）'
+        /* 传输进度条的阶段文案：建目录 / 算校验和 / 上传 / 下载 / 重试。 */
+        var transferPhaseText = function () {
+          if (transfer === null) return ''
+          if (transfer.phase === 'failed') return text('fs.transferFailed', '传输失败')
+          if (transfer.phase === 'mkdir') return text('fs.mkdirProgress', '创建目录')
+          if (transfer.phase === 'hashing') return text('fs.hashing', '计算校验和')
+          if (transfer.phase === 'downloading') return text('fs.downloadingProgress', '下载中')
+          if (Number(transfer.retrying) > 0) {
+            return text('fs.retrying', '重试中') + ' ' + transfer.retrying + '（' + transfer.code + '）'
           }
           return text('fs.uploading', '上传中')
+        }
+
+        /* 进度行第二排：百分比 · 已传/总量 · 速率 · 剩余时间 · 批次汇总。 */
+        var transferMetaText = function () {
+          if (transfer === null) return ''
+          var parts = []
+          if (transfer.kind !== 'mkdir' && transfer.percent !== null && transfer.percent !== undefined) {
+            parts.push(Number(transfer.percent).toFixed(1) + '%')
+          }
+          if (Number(transfer.bytesTotal) > 0) {
+            parts.push(formatSize(transfer.loaded) + ' / ' + formatSize(transfer.bytesTotal))
+          }
+          if (transfer.speed !== undefined && transfer.speed !== '') parts.push(transfer.speed)
+          if (transfer.eta !== undefined && transfer.eta !== '') parts.push('ETA ' + transfer.eta)
+          var batch = transfer.batch
+          if (batch !== null && batch !== undefined) {
+            parts.push(text('fs.batchDone', '完成') + ' ' + batch.done + '/' + batch.total)
+            if (batch.failed > 0) parts.push(text('fs.batchFailedShort', '失败') + ' ' + batch.failed)
+            if (batch.skipped > 0) parts.push(text('fs.batchSkipped', '跳过') + ' ' + batch.skipped)
+          }
+          return parts.join(' · ')
         }
 
         return h('div', { className: 'tp-fs' }, [
@@ -1252,7 +1646,7 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
               type: 'button',
               className: 'tp-fs-btn',
               title: text('fs.upload', '上传文件'),
-              disabled: busy || uploading !== null || cwd.alias === '',
+              disabled: busy || transfer !== null || cwd.alias === '',
               onClick: pickUpload,
             }, '⇪'),
             h('button', {
@@ -1260,33 +1654,67 @@ import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
               type: 'button',
               className: 'tp-fs-btn',
               title: text('fs.uploadDir', '上传目录'),
-              disabled: busy || uploading !== null || cwd.alias === '',
+              disabled: busy || transfer !== null || cwd.alias === '',
               onClick: pickUploadDir,
             }, '⇱'),
           ]),
           h('div', { key: 'path', className: 'tp-fs-path' }, crumbs),
-          uploading === null
+          transfer === null
             ? null
-            : h('div', { key: 'uploading', className: 'tp-fs-upload' }, [
-                h(
-                  'span',
-                  { key: 't' },
-                  uploadPhaseText() +
-                    ' ' +
-                    uploading.name +
-                    '（' +
-                    uploading.index +
-                    '/' +
-                    uploading.total +
-                    '）',
-                ),
-                h('button', {
-                  key: 'x',
-                  type: 'button',
-                  className: 'tp-fs-op',
-                  title: text('fs.cancelUpload', '取消上传'),
-                  onClick: cancelUpload,
-                }, '✕'),
+            : h('div', { key: 'transfer', className: 'tp-fs-transfer' }, [
+                h('div', { key: 'line', className: 'tp-fs-upload' }, [
+                  h(
+                    'span',
+                    { key: 't' },
+                    transferPhaseText() +
+                      (transfer.name === '' ? '' : ' ' + transfer.name) +
+                      '（' +
+                      transfer.index +
+                      '/' +
+                      transfer.total +
+                      '）',
+                  ),
+                  transfer.phase === 'failed'
+                    ? h('button', {
+                        key: 'retry',
+                        type: 'button',
+                        className: 'tp-fs-op',
+                        title: text('fs.retryFailed', '重试失败项'),
+                        onClick: retryFailedTransfer,
+                      }, '↻')
+                    : h('button', {
+                        key: 'x',
+                        type: 'button',
+                        className: 'tp-fs-op',
+                        title:
+                          transfer.kind === 'download'
+                            ? text('fs.cancelDownload', '取消下载')
+                            : text('fs.cancelUpload', '取消上传'),
+                        onClick: cancelTransfer,
+                      }, '✕'),
+                ]),
+                transfer.kind === 'mkdir' || transfer.phase === 'failed'
+                  ? null
+                  : h(
+                      'div',
+                      {
+                        key: 'bar',
+                        className: 'tp-fs-bar',
+                        'data-indeterminate':
+                          transfer.percent === null || transfer.percent === undefined ? 'true' : undefined,
+                      },
+                      h('i', {
+                        key: 'fill',
+                        className: 'tp-fs-bar-fill',
+                        style: {
+                          width:
+                            (transfer.percent === null || transfer.percent === undefined
+                              ? 100
+                              : Math.max(0, Math.min(100, Number(transfer.percent)))) + '%',
+                        },
+                      }),
+                    ),
+                h('div', { key: 'meta', className: 'tp-fs-transfer-meta' }, transferMetaText()),
               ]),
           error === '' ? null : h('div', { key: 'err', className: 'tp-fs-error' }, [
             h('span', { key: 't' }, error),
