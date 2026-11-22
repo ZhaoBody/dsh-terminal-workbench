@@ -10,6 +10,12 @@ import { classifyFsError, classifyHttpStatus } from './core/fs-errors.js'
 import { createRetryState, mergePage, nextRetry, planUpload } from './core/fs-transfer.js'
 import { createSha256, hashEquals, shortHash } from './core/fs-checksum.js'
 import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } from './core/fs-progress.js'
+import {
+  pruneSelection,
+  rangeSelection,
+  selectedEntries,
+  toggleSelection,
+} from './core/fs-selection.js'
 
     /**
      * dsh-terminal-workbench — 文件面板（前端抽屉）。
@@ -498,7 +504,8 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
         var totalState = react.useState(0)
         var hasMoreState = react.useState(false)
         var loadingMoreState = react.useState(false)
-        var selectedState = react.useState('')
+        var selectedState = react.useState([])
+        var clipboardState = react.useState(null)
         var editorState = react.useState(null)
         var busyState = react.useState(false)
         /* 上传进度：{ name, index, total, phase, retrying, code }；null 表示空闲。 */
@@ -532,6 +539,8 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
         var setVisibleCount = visibleCountState[1]
         var selected = selectedState[0]
         var setSelected = selectedState[1]
+        var clipboard = clipboardState[0]
+        var setClipboard = clipboardState[1]
         var editor = editorState[0]
         var setEditor = editorState[1]
         var busy = busyState[0]
@@ -546,6 +555,8 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
         var aliveRef = react.useRef(true)
         /* 目录请求序号，见 loadDir。 */
         var loadSeqRef = react.useRef(0)
+        /* Shift 连选的锚点：最后一次单击（非 Shift）的条目名。 */
+        var anchorRef = react.useRef('')
         /* 当前目录请求的取消句柄：新请求先取消旧请求，卸载时一并取消。 */
         var abortRef = react.useRef(null)
         /* 当前上传的取消句柄。 */
@@ -693,6 +704,29 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
           if (cwd.alias !== '') loadDir(cwd)
         }, [cwdKey])
 
+        /* 编辑器有未保存修改时，刷新/关标签先让浏览器拦一下。 */
+        var editorDirty = editor !== null && editor.dirty === true
+        react.useEffect(function () {
+          if (!editorDirty) return undefined
+          var onBeforeUnload = function (event) {
+            event.preventDefault()
+            event.returnValue = ''
+          }
+          window.addEventListener('beforeunload', onBeforeUnload)
+          return function () { window.removeEventListener('beforeunload', onBeforeUnload) }
+        }, [editorDirty])
+
+        /* 刷新后选择里可能还留着已删除/已移走的条目：自动裁掉，避免误删。 */
+        react.useEffect(function () {
+          setSelected(function (current) {
+            var next = pruneSelection(
+              current,
+              entries.map(function (entry) { return entry.name }),
+            )
+            return next.length === current.length ? current : next
+          })
+        }, [entries])
+
         /**
          * 刷新当前目录。
          * 所有写操作的收尾都要调它：新建/删除/改名之后列表必须反映真实状态，
@@ -710,7 +744,7 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
         }
 
         var openDir = function (nextCwd) {
-          setSelected('')
+          setSelected([])
           setCwd(nextCwd)
         }
 
@@ -725,8 +759,18 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
         }
 
         /* ---------- 打开编辑器 ---------- */
+        var closeEditor = function () {
+          if (editor !== null && editor.dirty === true) {
+            if (!window.confirm(text('fs.discardChanges', '有未保存的修改，确定放弃？'))) return
+          }
+          setEditor(null)
+        }
+
         var openFile = function (entry) {
           if (entry.type !== 'file') return
+          if (editor !== null && editor.dirty === true) {
+            if (!window.confirm(text('fs.discardChanges', '有未保存的修改，确定放弃？'))) return
+          }
           if (!canEditFile(entry)) {
             setError(entry.name + ' 太大（' + formatSize(entry.size) + '），请在终端里用 vim 打开')
             return
@@ -821,23 +865,23 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
             })
         }
 
-        /* ---------- 删除 ---------- */
-        var removeEntry = function (entry) {
-          var target = makeRemotePath(cwd.alias, joinRemotePath(cwd.path, entry.name))
-          if (needsConfirmBeforeRemove()) {
-            var what = entry.type === 'directory' ? text('fs.confirmDir', '整个目录') : text('fs.confirmFile', '这个文件')
-            var ok = window.confirm(
-              text('fs.confirmRemove', '确认删除') + what + '：\n' + target + '\n\n' + text('fs.confirmWarn', '远端没有回收站，删除后无法恢复。'),
-            )
-            if (!ok) return
+        /* ---------- 新建空文件 ---------- */
+        var makeFile = function () {
+          var name = window.prompt(text('fs.newFileName', '新建文件名'))
+          if (name === null || name.trim() === '') return
+          if (name.indexOf('/') !== -1) {
+            setError('文件名不能包含 /')
+            return
           }
+          var target = makeRemotePath(cwd.alias, joinRemotePath(cwd.path, name.trim()))
           setBusy(true)
+          setError('')
           fsApi
-            .remove(target, entry.type === 'directory')
+            .write(target, '', undefined)
             .then(function () {
               if (!aliveRef.current) return
               setBusy(false)
-              setSelected('')
+              setNotice(text('fs.newFileDone', '已新建空文件') + '：' + name.trim())
               refresh()
             })
             .catch(function (err) {
@@ -845,6 +889,167 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
               setBusy(false)
               fail(err)
             })
+        }
+
+        /* ---------- 复制 / 粘贴 ---------- */
+        var copyEntry = function (entry) {
+          setClipboard({
+            alias: cwd.alias,
+            path: joinRemotePath(cwd.path, entry.name),
+            name: entry.name,
+            type: entry.type,
+          })
+          setNotice(text('fs.copied', '已复制') + '：' + entry.name + '（到目标目录点「粘贴」）')
+        }
+
+        var pasteEntry = function () {
+          if (clipboard === null) return
+          var name = clipboard.name
+          var destPath = joinRemotePath(cwd.path, name)
+          var sameDir = clipboard.alias === cwd.alias && destPath === clipboard.path
+          if (sameDir) {
+            var next = window.prompt(text('fs.copyName', '复制为'), name + '-copy')
+            if (next === null) return
+            name = next.trim()
+            if (name === '') return
+            if (name.indexOf('/') !== -1) {
+              setError('名称不能包含 /')
+              return
+            }
+            destPath = joinRemotePath(cwd.path, name)
+          } else if (
+            entries.some(function (entry) {
+              return entry.name === name
+            })
+          ) {
+            var ok = window.confirm(
+              text('fs.confirmPasteOverwrite', '目标已存在同名条目，继续？') +
+                '\n' +
+                name +
+                '\n\n' +
+                text('fs.pasteOverwriteNote', '文件会被覆盖，目录会合并。'),
+            )
+            if (!ok) return
+          }
+          var from = makeRemotePath(clipboard.alias, clipboard.path)
+          var to = makeRemotePath(cwd.alias, destPath)
+          setBusy(true)
+          setError('')
+          setNotice('')
+          fsApi
+            .copy(from, to)
+            .then(function () {
+              if (!aliveRef.current) return
+              setBusy(false)
+              setNotice(text('fs.pasteDone', '已粘贴') + '：' + name)
+              refresh()
+            })
+            .catch(function (err) {
+              if (!aliveRef.current) return
+              setBusy(false)
+              fail(err)
+            })
+        }
+
+        /* ---------- 删除（单个 / 多选） ---------- */
+        var removeEntries = function (items) {
+          var list = Array.isArray(items)
+            ? items.filter(function (entry) { return entry !== null && entry !== undefined })
+            : []
+          if (list.length === 0) return
+          var targets = list.map(function (entry) {
+            return { entry: entry, path: makeRemotePath(cwd.alias, joinRemotePath(cwd.path, entry.name)) }
+          })
+          if (needsConfirmBeforeRemove()) {
+            var what =
+              list.length === 1
+                ? list[0].type === 'directory'
+                  ? text('fs.confirmDir', '整个目录')
+                  : text('fs.confirmFile', '这个文件')
+                : text('fs.confirmSelected', '选中的 ') + list.length + ' 项'
+            var detail =
+              list.length === 1
+                ? targets[0].path
+                : list
+                    .slice(0, 8)
+                    .map(function (entry) { return entry.name })
+                    .join('、') + (list.length > 8 ? ' …' : '')
+            var ok = window.confirm(
+              text('fs.confirmRemove', '确认删除') +
+                what +
+                '：\n' +
+                detail +
+                '\n\n' +
+                text('fs.confirmWarn', '远端没有回收站，删除后无法恢复。'),
+            )
+            if (!ok) return
+          }
+          setBusy(true)
+          /* 串行删除：并发删几十项会把 SFTP 连接打满，失败归属也乱。 */
+          var chain = Promise.resolve()
+          targets.forEach(function (item) {
+            chain = chain.then(function () {
+              return fsApi.remove(item.path, item.entry.type === 'directory')
+            })
+          })
+          chain
+            .then(function () {
+              if (!aliveRef.current) return
+              setBusy(false)
+              setSelected([])
+              refresh()
+            })
+            .catch(function (err) {
+              if (!aliveRef.current) return
+              setBusy(false)
+              /* 部分删成功也要刷新，不能只报错不更新列表。 */
+              setSelected([])
+              refresh()
+              fail(err)
+            })
+        }
+
+        var removeEntry = function (entry) {
+          removeEntries([entry])
+        }
+
+        var removeSelected = function () {
+          removeEntries(selectedEntries(entries, selected))
+        }
+
+        /* ---------- 多选 ---------- */
+        var selectRow = function (entry, event) {
+          var name = entry.name
+          if (event.shiftKey) {
+            var order = visibleEntries(entries, visibleCount).map(function (item) { return item.name })
+            setSelected(rangeSelection(order, anchorRef.current, name))
+            return
+          }
+          if (event.ctrlKey || event.metaKey) {
+            setSelected(toggleSelection(selected, name))
+            anchorRef.current = name
+            return
+          }
+          setSelected([name])
+          anchorRef.current = name
+        }
+
+        var onRowKeyDown = function (entry, event) {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            if (entry.type === 'directory') enter(entry)
+            else openFile(entry)
+            return
+          }
+          if (event.key === 'F2') {
+            event.preventDefault()
+            renameEntry(entry)
+            return
+          }
+          if (event.key === 'Delete' || event.key === 'Backspace') {
+            event.preventDefault()
+            removeEntries([entry])
+          }
         }
 
         /* ---------- 下载 ---------- */
@@ -1443,9 +1648,14 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
             key: entry.name,
             className: 'tp-fs-row',
             'data-type': entry.type,
-            'data-selected': selected === entry.name ? 'true' : undefined,
+            'data-selected': selected.indexOf(entry.name) !== -1 ? 'true' : undefined,
             title: entry.name,
-            onClick: function () { setSelected(entry.name) },
+            tabIndex: 0,
+            onClick: function (event) {
+              if (typeof event.currentTarget.focus === 'function') event.currentTarget.focus()
+              selectRow(entry, event)
+            },
+            onKeyDown: function (event) { onRowKeyDown(entry, event) },
             onDoubleClick: function () {
               if (entry.type === 'directory') enter(entry)
               else openFile(entry)
@@ -1472,6 +1682,13 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
                       onClick: function (event) { event.stopPropagation(); downloadArchive(entry) },
                     }, '↓')
                   : null,
+              h('button', {
+                key: 'c',
+                type: 'button',
+                className: 'tp-fs-op',
+                title: text('fs.copy', '复制'),
+                onClick: function (event) { event.stopPropagation(); copyEntry(entry) },
+              }, '⧉'),
               h('button', {
                 key: 'r',
                 type: 'button',
@@ -1503,7 +1720,7 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
               key: 'c',
               type: 'button',
               className: 'tp-fs-btn',
-              onClick: function () { setEditor(null) },
+              onClick: closeEditor,
             }, text('fs.cancel', '取消')),
             h('button', {
               key: 's',
@@ -1642,6 +1859,32 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
               onClick: makeDir,
             }, '＋'),
             h('button', {
+              key: 'nf',
+              type: 'button',
+              className: 'tp-fs-btn',
+              title: text('fs.newFile', '新建空文件'),
+              onClick: makeFile,
+            }, '▤'),
+            h('button', {
+              key: 'paste',
+              type: 'button',
+              className: 'tp-fs-btn',
+              title:
+                clipboard === null
+                  ? text('fs.pasteEmpty', '剪贴板为空：先点条目上的复制')
+                  : text('fs.paste', '粘贴') + ' ' + clipboard.name,
+              disabled: clipboard === null || busy || cwd.alias === '',
+              onClick: pasteEntry,
+            }, '⎘'),
+            h('button', {
+              key: 'del',
+              type: 'button',
+              className: 'tp-fs-btn',
+              title: text('fs.removeSelected', '删除选中项'),
+              disabled: selected.length === 0 || busy,
+              onClick: removeSelected,
+            }, '⌫'),
+            h('button', {
               key: 'up',
               type: 'button',
               className: 'tp-fs-btn',
@@ -1659,6 +1902,10 @@ import { batchProgress, createSpeedMeter, formatEta, formatRate, percentOf } fro
             }, '⇱'),
           ]),
           h('div', { key: 'path', className: 'tp-fs-path' }, crumbs),
+          selected.length > 1
+            ? h('div', { key: 'sel', className: 'tp-fs-note' },
+                text('fs.selectedCount', '已选') + ' ' + selected.length + ' 项（Delete 批量删除）')
+            : null,
           transfer === null
             ? null
             : h('div', { key: 'transfer', className: 'tp-fs-transfer' }, [
