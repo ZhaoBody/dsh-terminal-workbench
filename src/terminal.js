@@ -762,7 +762,21 @@ function TerminalScreen(props) {
     } catch (error) {
       setSearchResults({ index: 0, count: 0 })
     }
-  }, [searchOpen, query, searchCase, searchRegex, searchWord])
+  }, [searchOpen, query])
+
+  /* 只切开关、不改关键词时，SearchAddon 会把旧结果缓存当成新结果；
+     先 clearDecorations() 丢掉缓存与旧命中列表，再整轮重搜，计数才会跟着选项变。 */
+  React.useEffect(() => {
+    if (!searchOpen || query === '') return
+    const addon = search.current
+    if (addon === undefined) return
+    try {
+      addon.clearDecorations()
+      addon.findNext(query, searchOptions())
+    } catch (error) {
+      setSearchResults({ index: 0, count: 0 })
+    }
+  }, [searchCase, searchRegex, searchWord])
 
     /* 日志动作只监听当前标签；不支持/失败/取消均不标记为成功。 */
   React.useEffect(() => {
