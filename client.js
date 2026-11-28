@@ -408,11 +408,15 @@ window.__ModuleLoader__.load({
       ".wb-terminal-col [data-dockkit-add-tab]{position:sticky;right:0;z-index:2;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base))}",
       /* electerm 式标签：100–200px 定宽、36px 栏高、标题省略号。 */
       ".wb-terminal-col [data-dockkit-strip]{min-height:36px}",
-      /* 终端标签与普通文件标签分两行：终端（带 .tp-badge）排第一行，其余第二行。
-         只有两种标签同时存在时才折行，单类标签保持原单行滚动行为。 */
-      ".wb-terminal-col [data-dockkit-strip-tabs]:has(> [data-tp-strip-break]){flex-wrap:wrap;align-content:flex-start;row-gap:4px}",
+      /* 终端标签与普通文件标签分两行：终端（带 .tp-badge）固定第一行，其余固定第二行。
+         每行内部横向滚动（列宽 120px 与 dockkit 标签实际宽度一致），不再按可用宽度
+         折成多行把标签栏堆高；只有两类同时存在时才分行。 */
+      ".wb-terminal-col [data-dockkit-strip-tabs]:has(> [data-tp-strip-break]):not([data-tp-files-collapsed=\"1\"]){display:grid;grid-template-rows:28px 28px;grid-auto-flow:row;grid-auto-columns:120px;column-gap:0;row-gap:4px;align-content:start;overflow-x:auto;overflow-y:hidden}",
+      ".wb-terminal-col [data-dockkit-strip-tabs]:has(> [data-tp-strip-break]):not([data-tp-files-collapsed=\"1\"]) > [role=\"tab\"]:has(.tp-badge){grid-row:1}",
+      ".wb-terminal-col [data-dockkit-strip-tabs]:has(> [data-tp-strip-break]):not([data-tp-files-collapsed=\"1\"]) > [role=\"tab\"]:not(:has(.tp-badge)){grid-row:2}",
       ".wb-terminal-col [data-dockkit-strip-tabs] > [role=\"tab\"]:has(.tp-badge){order:-2}",
-      ".wb-terminal-col [data-dockkit-strip-tabs] > [data-tp-strip-break]{order:-1;flex:0 0 100%;height:0;margin:0;padding:0;pointer-events:none}",
+      ".wb-terminal-col [data-dockkit-strip-tabs] > [data-tp-strip-break]{display:none}",
+      ".wb-terminal-col [data-dockkit-strip-tabs]:has(> [data-tp-strip-break]):not([data-tp-files-collapsed=\"1\"]) > :not([role=\"tab\"]):not([data-tp-strip-break]){display:none}",
       ".wb-terminal-col [data-dockkit-strip]:has([data-tp-strip-break]){min-height:0;height:auto;align-items:flex-start;overflow-x:hidden;overflow-y:auto}",
       ".wb-terminal-col [data-dockkit-strip-tabs][data-tp-files-collapsed=\"1\"] > [role=\"tab\"]:not(:has(.tp-badge)){display:none}",
       ".wb-terminal-col [data-dockkit-strip-tabs][data-tp-files-collapsed=\"1\"] > [data-tp-strip-break]{display:none}",
@@ -9856,20 +9860,40 @@ window.__ModuleLoader__.load({
              terminalTabs.forEach(function (entry, index) {
                var pinnedValue = entry.meta.pinned === true ? 'true' : 'false'
                if (entry.el.getAttribute('data-tp-pinned') !== pinnedValue) entry.el.setAttribute('data-tp-pinned', pinnedValue)
-               if (entry.el.style.order !== String(index)) entry.el.style.order = String(index)
+               /* 终端标签统一排在文件标签之前。dockkit 会给每个标签写内联 order，
+                  CSS 的 order 会被内联值覆盖，所以这里直接写负值（相对顺序不变）。 */
+               var visualOrder = String(index - 1000)
+               if (entry.el.style.order !== visualOrder) entry.el.style.order = visualOrder
                if (entry.meta.order !== index) {
                  TAB_META.set(entry.id, Object.assign({}, entry.meta, { order: index }))
                  metaChanged = true
                }
              })
              if (metaChanged) writeTabMetaStore()
+            var revealActive = function () {
+              var active = strip.querySelector('[role="tab"][aria-selected="true"]')
+              if (active === null) return
+              var stripBox = strip.getBoundingClientRect()
+              var tabBox = active.getBoundingClientRect()
+              if (tabBox.right > stripBox.right) strip.scrollLeft += tabBox.right - stripBox.right + 8
+              else if (tabBox.left < stripBox.left) strip.scrollLeft -= stripBox.left - tabBox.left + 8
+            }
             if (need && mark === null) {
               var breakEl = document.createElement('div')
               breakEl.setAttribute('data-tp-strip-break', '1')
               breakEl.setAttribute('aria-hidden', 'true')
               strip.appendChild(breakEl)
+              /* 分行后两行各自从行首开始，清掉单行模式留下的横向滚动，
+                 否则第一行会被整体左移裁掉（表现为左侧只剩标题残影）。 */
+              strip.scrollLeft = 0
+              var outerStrip = strip.closest('[data-dockkit-strip]')
+              if (outerStrip !== null) outerStrip.scrollLeft = 0
             } else if (need !== true && mark !== null) {
               mark.remove()
+              strip.scrollLeft = 0
+              var outerStripBack = strip.closest('[data-dockkit-strip]')
+              if (outerStripBack !== null) outerStripBack.scrollLeft = 0
+              revealActive()
             }
             /* 折叠态只改属性，不往 React 管理的标签条里塞元素（会破坏 reconciliation）。 */
             if (need !== true) {
@@ -9909,22 +9933,33 @@ window.__ModuleLoader__.load({
             frame = null
             var strip = document.querySelector('.wb-terminal-col [data-dockkit-strip]')
             if (strip === null) return
+            var tabsEl = strip.querySelector('[data-dockkit-strip-tabs]')
             var active = strip.querySelector('[data-dockkit-tab][aria-selected="true"]')
             if (active === null) return
-            var stripBox = strip.getBoundingClientRect()
+            /* 真正的横向滚动发生在标签容器上；外层只负责分行，永远不滚。 */
+            var scroller = tabsEl ?? strip
+            var box = scroller.getBoundingClientRect()
             var tabBox = active.getBoundingClientRect()
-            if (tabBox.right > stripBox.right - 36) {
-              strip.scrollLeft += tabBox.right - stripBox.right + 40
-            } else if (tabBox.left < stripBox.left) {
-              strip.scrollLeft -= stripBox.left - tabBox.left + 8
+            if (tabBox.right > box.right) {
+              scroller.scrollLeft += tabBox.right - box.right + 8
+            } else if (tabBox.left < box.left) {
+              scroller.scrollLeft -= box.left - tabBox.left + 8
             }
+            if (strip !== scroller) strip.scrollLeft = 0
           })
         }
         var observer = new MutationObserver(schedule)
-        observer.observe(document.body, { childList: true, subtree: true })
+        observer.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['aria-selected'],
+        })
+        document.addEventListener('dsh-terminal-workbench:files-row-toggle', schedule)
         schedule()
         return function () {
           observer.disconnect()
+          document.removeEventListener('dsh-terminal-workbench:files-row-toggle', schedule)
           if (frame !== null) window.cancelAnimationFrame(frame)
         }
       }, 'terminal-plus: tab-scroll')
