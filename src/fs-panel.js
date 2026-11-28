@@ -1426,7 +1426,14 @@ import { downloadBlobWithProgress, fsApi } from './fs-panel-api.js'
         /* 传输进度条的阶段文案：建目录 / 算校验和 / 上传 / 下载 / 重试。 */
         var transferPhaseText = function () {
           if (transfer === null) return ''
-          if (transfer.phase === 'failed') return text('fs.transferFailed', '传输失败')
+          if (transfer.phase === 'failed') {
+            var batch = transfer.batch
+            /* 整批里有成功也有失败时，别用「传输失败」盖掉已完成的部分。 */
+            if (batch !== null && batch !== undefined && Number(batch.done) > 0) {
+              return text('fs.transferPartial', '部分失败')
+            }
+            return text('fs.transferFailed', '传输失败')
+          }
           if (transfer.phase === 'mkdir') return text('fs.mkdirProgress', '创建目录')
           if (transfer.phase === 'hashing') return text('fs.hashing', '计算校验和')
           if (transfer.phase === 'downloading') return text('fs.downloadingProgress', '下载中')
