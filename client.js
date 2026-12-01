@@ -419,11 +419,21 @@ window.__ModuleLoader__.load({
       ".wb-terminal-col [data-dockkit-strip-tabs]:has(> [data-tp-strip-break]):not([data-tp-files-collapsed=\"1\"]) > :not([role=\"tab\"]):not([data-tp-strip-break]){display:none}",
       ".wb-terminal-col [data-dockkit-strip]:has([data-tp-strip-break]){min-height:0;height:auto;align-items:flex-start;overflow-x:hidden;overflow-y:auto}",
       ".wb-terminal-col [data-dockkit-strip-tabs][data-tp-files-collapsed=\"1\"] > [role=\"tab\"]:not(:has(.tp-badge)){display:none}",
+      /* 标签之间的插入槽（dockkit 在每个标签前塞的 10px div）装饰线一律不画：
+         本工作台用内联 order 接管排序，槽位语义已失效，留着只会在标签条末尾堆竖线。
+         注意不能用 [data-dockkit-caret] 选它——那个属性只给拖拽插入点，普通槽位没有。 */
+      ".wb-terminal-col [data-dockkit-strip-tabs] > div:not([role=\"tab\"])::before{background:transparent!important}",
+      /* 折叠文件标签时，它前面的插入槽（竖线）也要一起消失，否则会留一串空分隔线。 */
+      ".wb-terminal-col [data-dockkit-strip-tabs][data-tp-files-collapsed=\"1\"] > [data-dockkit-caret]:has(+ [role=\"tab\"]:not(:has(.tp-badge))){display:none}",
       ".wb-terminal-col [data-dockkit-strip-tabs][data-tp-files-collapsed=\"1\"] > [data-tp-strip-break]{display:none}",
       ".wb-terminal-col [data-dockkit-strip-tabs][data-tp-files-collapsed=\"1\"]{flex-wrap:nowrap;row-gap:0;align-content:normal}",
       ".wb-terminal-col [data-dockkit-strip]:has([data-tp-files-collapsed=\"1\"]){height:36px;min-height:36px;overflow-y:hidden;align-items:center}",
       ".wb-terminal-col [data-dockkit-tab]{min-width:100px;max-width:200px}",
       ".wb-terminal-col [data-dockkit-tab] .tp-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
+      /* 选中标签必须一眼可辨：更亮的底色 + 与序号同色的下划线 + 标题加粗。
+         序号色由 strip-rows 同步到 --tp-accent；文件/网页标签没有序号，用蓝色兜底。 */
+      ".wb-terminal-col [data-dockkit-strip-tabs] > [role=\"tab\"][aria-selected=\"true\"]{background:#3a3a44;box-shadow:inset 0 -3px 0 0 var(--tp-accent,#4f8cff)}",
+      ".wb-terminal-col [data-dockkit-strip-tabs] > [role=\"tab\"][aria-selected=\"true\"] .tp-title{font-weight:600;color:#fff}",
       ".tp-badge{flex:none;display:inline-flex;align-items:center;justify-content:center;min-width:16px;height:16px;padding:0 4px;border-radius:4px;font-size:10px;font-weight:700;line-height:1;font-variant-numeric:tabular-nums}",
       ".tp-pin{flex:none;font-size:10px;line-height:1}",
       ".tp-access{flex:none;height:16px;padding:0 5px;border-radius:5px;border:1px solid transparent;font-family:inherit;font-size:9px;line-height:14px;letter-spacing:.2px;white-space:nowrap}",
@@ -4374,8 +4384,9 @@ window.__ModuleLoader__.load({
     /**
      * 远端会话引导（经 base64 落到远端执行）：
      * cd 到起始目录 → 按 $SHELL 装 OSC7 钩子 → exec 用户 shell（保持交互会话）。
-     * bash 用 --rcfile（用户 bashrc + PROMPT_COMMAND 钩子），zsh 用 ZDOTDIR，
-     * 其它 shell 只保证 cd，不做钩子。钩子只写本会话用的文件，不动用户点文件。
+     * bash 用 --rcfile 接进程替换（管道，零文件）；zsh 只能用 ZDOTDIR 目录，
+     * 放 /dev/shm 内存盘并自清；其它 shell 只保证 cd，不做钩子。
+     * 原则：远端不落持久文件——异常断开也没有东西可残留。
      */
     function remoteBootstrap(remoteDir) {
       var lines = []
@@ -4395,7 +4406,18 @@ window.__ModuleLoader__.load({
       }
       lines.push('case "$(basename "${SHELL:-/bin/sh}")" in')
       lines.push('*zsh*)')
-      lines.push('  d="$HOME/.dsh-twb-zsh"; mkdir -p "$d"')
+      /* zsh 的 ZDOTDIR 必须是真实目录，没法像 bash 那样走进程替换。
+         放 /dev/shm（内存盘）：不落持久盘，退出时 zshexit 自删；工控机长期
+         不重启，所以连接时再扫一遍——已死进程留下的目录先清掉，防止
+         异常断开（kill/断网/关窗）的残留一直占着内存盘。 */
+      lines.push('  d="/dev/shm/.dsh-twb-zsh.$$"')
+      lines.push('  for x in /dev/shm/.dsh-twb-zsh.*; do')
+      lines.push('    [ -d "$x" ] || continue')
+      lines.push('    [ "$x" = "$d" ] && continue')
+      lines.push('    p="${x##*.}"')
+      lines.push('    kill -0 "$p" 2>/dev/null || rm -rf "$x"')
+      lines.push('  done')
+      lines.push('  mkdir -p "$d"')
       lines.push("  { cat \"$HOME/.zshrc\" 2>/dev/null; cat <<'TWBH'")
       /* zsh：precmd_functions / preexec_functions 是官方钩子数组，
          用 prepend 而不是覆盖 `precmd()`，用户自己的钩子（主题、direnv、
@@ -4426,12 +4448,24 @@ window.__ModuleLoader__.load({
       lines.push('if [[ -n "${PS1-}" && "${PS1-}" != *"133;B"* ]]; then')
       lines.push('  PS1="$PS1%{$(printf \'\\033]133;B\\007\')%}"')
       lines.push('fi')
+      /* 退出即删本会话目录。exec 后 PID 不变，zsh 里的 $$ 与目录后缀一致；
+         异常断开走不到 zshexit，由下一次连接的清扫逻辑兜底。 */
+      lines.push('__twb_zshexit() { rm -rf "/dev/shm/.dsh-twb-zsh.$$" 2>/dev/null }')
+      lines.push('if (( ${+zshexit_functions} )); then')
+      lines.push('  zshexit_functions=(__twb_zshexit ${zshexit_functions:#__twb_zshexit})')
+      lines.push('else')
+      /* zsh < 5.0.8 没有 zshexit_functions，退化为 zshexit 函数。 */
+      lines.push('  zshexit() { __twb_zshexit }')
+      lines.push('fi')
       lines.push('TWBH')
       lines.push('  } > "$d/.zshrc"')
       lines.push('  ZDOTDIR="$d" exec "${SHELL:-zsh}" ;;')
       lines.push('*bash*)')
-      lines.push('  h="$HOME/.dsh-twb-bashrc.$$"')
-      lines.push("  { cat \"$HOME/.bashrc\" 2>/dev/null; cat <<'TWBH'")
+      /* 进程替换：rcfile 只存在于 <(...) 的管道里（/dev/fd/N），不落任何路径。
+         异常断开（kill/断网/关窗）也没有文件可残留，比"写完再删"可靠。
+         远端没有 /dev/fd 的极端环境（非 Linux）拿不到 rc，退化为普通 bash
+         会话——功能降级，但不会留下任何东西。 */
+      lines.push("  exec bash --rcfile <( { cat \"$HOME/.bashrc\" 2>/dev/null; cat <<'TWBH'")
       /* bash：PROMPT_COMMAND 负责 D/A/OSC7（prepend，先拿到真实 $?），
          PS0 负责 C（bash 4.4+ 的"读完命令、执行前"钩子，比 DEBUG trap 干净，
          不会和用户已有的 DEBUG trap 打架）。 */
@@ -4457,12 +4491,9 @@ window.__ModuleLoader__.load({
       lines.push('  *"133;B"*) ;;')
       lines.push('  *) PS1="${PS1-}\\[\\033]133;B\\007\\]" ;;')
       lines.push('esac')
-      /* rcfile 读完即可删：exec 后 PID 不变，$$ 仍指向生成时的那个文件。
-         不删的话每连一次就在 $HOME 留一个 .dsh-twb-bashrc.<pid>。 */
-      lines.push('rm -f "$HOME/.dsh-twb-bashrc.$$"')
+      /* 进程替换没有文件可删：rc 读完管道即关闭，异常断开也不留残骸。 */
       lines.push('TWBH')
-      lines.push('  } > "$h"')
-      lines.push('  exec bash --rcfile "$h" -i ;;')
+      lines.push('  } ) -i ;;')
       lines.push('*)')
       lines.push('  exec "${SHELL:-/bin/sh}" ;;')
       lines.push('esac')
@@ -4807,7 +4838,9 @@ window.__ModuleLoader__.load({
       /* 按本地 shell 的 PID 分文件：两个密码会话同时连接时，
          固定文件名会互相覆盖，先退出的那个还会把另一个正在用的脚本删掉。
          `$$` 在 create/env/rm 三处都由**同一个** shell 展开，指向同一个文件。 */
-      var script = '$HOME/.dsh-askpass.$$.sh'
+      /* 放 /dev/shm 内存盘：明文密码不落持久盘，重启即消失。文件名仍带 PID
+         分文件——两个密码会话同时连接时，固定文件名会互相覆盖。 */
+      var script = '/dev/shm/.dsh-askpass.$$.sh'
       /* 文件层单引号转义：askpass 是 /bin/sh 执行的，密码里的 ' 要写成 '\''。 */
       var pwLiteral = String(password).replace(/'/g, "'\\''")
       var content = '#!/bin/sh\nprintf \'%s\\n\' \'' + pwLiteral + '\'\n'
@@ -9864,6 +9897,20 @@ window.__ModuleLoader__.load({
                   CSS 的 order 会被内联值覆盖，所以这里直接写负值（相对顺序不变）。 */
                var visualOrder = String(index - 1000)
                if (entry.el.style.order !== visualOrder) entry.el.style.order = visualOrder
+               /* 标签前那个 10px 插入槽（非 tab 的兄弟 div，自带一条 0.5px 分隔线）
+                  必须跟着标签一起 order：否则终端标签被提到最前，它的旧槽位仍留在原处，
+                  视觉上就是「终端标签后面拖着一串竖线」。注意普通槽位没有
+                  data-dockkit-caret 属性，只能按「不是 role=tab」来认。 */
+               var caret = entry.el.previousElementSibling
+               if (caret !== null && caret.getAttribute('role') !== 'tab' && !caret.hasAttribute('data-tp-strip-break') && caret.style.order !== visualOrder) {
+                 caret.style.order = visualOrder
+               }
+               /* 选中态下划线跟随序号颜色，让「哪个编号是当前终端」一眼对上。 */
+               var badgeEl = entry.el.querySelector('.tp-badge')
+               var accent = badgeEl === null ? '' : badgeEl.style.background
+               if (accent !== '' && entry.el.style.getPropertyValue('--tp-accent') !== accent) {
+                 entry.el.style.setProperty('--tp-accent', accent)
+               }
                if (entry.meta.order !== index) {
                  TAB_META.set(entry.id, Object.assign({}, entry.meta, { order: index }))
                  metaChanged = true

@@ -432,8 +432,12 @@ test('远端 bootstrap 注入 OSC133，且不覆盖用户 PROMPT_COMMAND / precm
   assert.ok(script.includes('precmd_functions=(__twb_precmd ${precmd_functions:#__twb_precmd})'))
   assert.ok(script.includes('preexec_functions=(__twb_preexec ${preexec_functions:#__twb_preexec})'))
   assert.ok(!/^precmd\(\) \{/m.test(script), '不应覆盖用户 precmd 函数')
-  /* 临时 rcfile 读完后自删，不在远端 $HOME 里越积越多。 */
-  assert.ok(script.includes('rm -f "$HOME/.dsh-twb-bashrc.$$"'))
+  /* 远端零持久文件：bash 走进程替换（没有任何路径可残留），
+     zsh 退回 /dev/shm 内存盘（ZDOTDIR 必须是目录），不再落 $HOME。 */
+  assert.ok(script.includes('exec bash --rcfile <('))
+  assert.ok(!script.includes('.dsh-twb-bashrc'), 'bash 不应再落 rcfile 文件')
+  assert.ok(script.includes('/dev/shm/.dsh-twb-zsh.$$'), 'zsh 目录应在 /dev/shm')
+  assert.ok(!script.includes('$HOME/.dsh-twb-zsh'), 'zsh 不应再落 $HOME')
   /* 生成物必须是合法 bash（zsh 分支此时只是 heredoc 文本）。 */
   const file = path.join(os.tmpdir(), 'twb-bootstrap-' + process.pid + '.sh')
   fs.writeFileSync(file, script)

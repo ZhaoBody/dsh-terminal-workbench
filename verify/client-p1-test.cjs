@@ -172,10 +172,10 @@ test('没配转发时不多加 ExitOnForwardFailure', () => {
 
 test('askpass 文件名按 shell PID 分开', () => {
   const boot = ssh.askpassBootstrap('p@ss word')
-  assert.strictEqual(boot.script, '$HOME/.dsh-askpass.$$.sh')
-  assert.ok(boot.create.includes('$HOME/.dsh-askpass.$$.sh'), boot.create)
+  assert.strictEqual(boot.script, '/dev/shm/.dsh-askpass.$$.sh')
+  assert.ok(boot.create.includes('/dev/shm/.dsh-askpass.$$.sh'), boot.create)
   assert.deepEqual(boot.env, [
-    'SSH_ASKPASS=$HOME/.dsh-askpass.$$.sh',
+    'SSH_ASKPASS=/dev/shm/.dsh-askpass.$$.sh',
     'SSH_ASKPASS_REQUIRE=force',
   ])
 })
@@ -191,9 +191,9 @@ test('askpass 密码仍按单引号转义并 base64 投递', () => {
 
 test('密码会话的 create / env / rm 指向同一个模板', () => {
   const command = ssh.sshCommand(bookmark({ auth: 'password', password: 'secret' }))
-  assert.ok(command.includes('> $HOME/.dsh-askpass.$$.sh'), command)
-  assert.ok(command.includes('SSH_ASKPASS=$HOME/.dsh-askpass.$$.sh'), command)
-  assert.ok(command.includes('; rm -f $HOME/.dsh-askpass.$$.sh'), command)
+  assert.ok(command.includes('> /dev/shm/.dsh-askpass.$$.sh'), command)
+  assert.ok(command.includes('SSH_ASKPASS=/dev/shm/.dsh-askpass.$$.sh'), command)
+  assert.ok(command.includes('; rm -f /dev/shm/.dsh-askpass.$$.sh'), command)
 })
 
 /* ------------------------------------------------------------------ */
