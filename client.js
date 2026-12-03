@@ -1612,6 +1612,50 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 把宿主绝对路径拼成 DSH 可打开的 Session 文件地址（纯函数，便于回归）。
+     * 语法：`dsh-resource://file/session/<会话>/<宿主绝对路径>`；路径逐段转义，
+     * 中文/空格文件名不会破坏地址。
+     */
+    function previewAddressOf(sessionId, hostPath) {
+      var encodedPath = String(hostPath ?? '')
+        .split('/')
+        .map(function (segment) { return encodeURIComponent(segment) })
+        .join('/')
+      /* 语法是 session/<会话>/<路径>，而绝对路径自带前导斜杠，拼出来是双斜杠：
+         dsh-resource://file/session/<会话>//home/… */
+      var suffix = encodedPath === '' ? '' : '/' + encodedPath
+      return 'dsh-resource://file/session/' + sessionId + suffix
+    }
+
+    /**
+     * 打开远端文件预览：先请宿主把文件落到工作区缓存，再用 Session 文件地址
+     * 交给 DSH 自带查看器（documentpreview 只认宿主本地路径，不认 remote:）。
+     * 返回 Promise，失败原因交给文件面板显示。
+     */
+    function openRemotePreview(entry) {
+      var right = pluginCtx !== null && typeof pluginCtx.get === 'function' ? pluginCtx.get('sidebarRight') : undefined
+      if (right === undefined || right === null || typeof right.openResource !== 'function') {
+        return Promise.reject(new Error('右侧栏服务未就绪，无法打开预览'))
+      }
+      var sessionId = typeof LAST_SESSION_ID === 'string' ? LAST_SESSION_ID : ''
+      if (sessionId === '') return Promise.reject(new Error('会话尚未就绪，无法打开预览'))
+      return fetch('/__dsh-terminal-workbench/fs/preview', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ path: entry.path }),
+      })
+        .then(function (res) { return res.json() })
+        .then(function (json) {
+          if (json === null || json.ok !== true) {
+            throw new Error(json !== null && json.error !== undefined ? json.error : '预览失败')
+          }
+          /* 地址语法：dsh-resource://file/session/<会话>/<宿主绝对路径>。
+             路径逐段转义，中文/空格文件名不会破坏地址。 */
+          right.openResource(previewAddressOf(sessionId, json.hostPath))
+        })
+    }
+
+    /**
      * 悬浮按钮的主入口：前缀 + 末位打开指定相机。
      * 同一 IP 已有书签就复用（保留账号/口令/路径），没有就建一条空白书签，
      * 标签打开后由用户补参数。
@@ -1830,15 +1874,27 @@ window.__ModuleLoader__.load({
      * 代价可忽略（面板本身有状态，不会因外层包装变化而丢）。
      */
     function FsPanelDrawer(props) {
+      var tabId = props.tabId
       var Panel = react.useMemo(function () {
         return react.lazy(async function () {
           var mod = await require.async('./client.fs-panel.js')
-          return { default: mod.createFsPanel({ react: react, t: props.t }) }
+          return {
+            default: mod.createFsPanel({
+              react: react,
+              t: props.t,
+              onPreview: openRemotePreview,
+              onCwdChange: function (next) { rememberFsDir(tabId, next) },
+            }),
+          }
         })
       }, [])
       return jsx(react.Suspense, {
         fallback: jsx('div', { className: 'tp-fs', children: jsx('div', { className: 'tp-fs-empty', children: '载入文件面板…' }) }),
-        children: jsx(Panel, { initialPath: props.initialPath, connection: props.connection }),
+        children: jsx(Panel, {
+          /* 优先回到上次浏览目录：预览导致的布局重排会重建面板。 */
+          initialPath: fsDirOf(tabId) ?? props.initialPath,
+          connection: props.connection,
+        }),
       })
     }
 
@@ -2173,6 +2229,32 @@ window.__ModuleLoader__.load({
     var TAB_META_KEY = 'dsh-terminal-workbench.tab-meta.v1'
     var TAB_META = new Map()
     var TAB_META_LISTENERS = new Set()
+
+    /* 文件面板开关按终端标签记忆。右侧栏展开（打开文件预览）会重排三栏布局，
+       终端组件随之重挂载，组件内的 useState 会丢——那样用户每看一个文件都要
+       重新点开面板，没法连续预览。 */
+    var FS_OPEN_BY_TAB = new Map()
+    function fsOpenOf(tabId) {
+      return FS_OPEN_BY_TAB.get(String(tabId ?? '')) === true
+    }
+    function rememberFsOpen(tabId, open) {
+      var key = String(tabId ?? '')
+      if (key === '') return
+      if (open === true) FS_OPEN_BY_TAB.set(key, true)
+      else FS_OPEN_BY_TAB.delete(key)
+    }
+
+    /* 文件面板当前浏览目录，同样按标签记忆：重挂载后接着看，而不是跳回会话 cwd。 */
+    var FS_DIR_BY_TAB = new Map()
+    function rememberFsDir(tabId, next) {
+      var key = String(tabId ?? '')
+      if (key === '' || next === null || typeof next !== 'object') return
+      if (typeof next.alias !== 'string' || next.alias === '' || typeof next.path !== 'string') return
+      FS_DIR_BY_TAB.set(key, 'remote:' + next.alias + ':' + next.path)
+    }
+    function fsDirOf(tabId) {
+      return FS_DIR_BY_TAB.get(String(tabId ?? ''))
+    }
 
     function readTabMetaStore() {
       try {
@@ -6962,9 +7044,14 @@ window.__ModuleLoader__.load({
          只在 ssh 书签会话里出现：普通本地终端没有"远端"这个概念，
          给本地终端也开文件面板会让人以为在浏览本机文件（其实是远端），
          语义混乱。本地文件浏览用编辑器自带的就够了。 */
-      var fsOpenState = react.useState(false)
+      /* 开关按 tabId 记忆：右侧栏展开（预览文件）会触发布局重排和组件重挂载，
+         组件内 useState 会丢，面板就自己关了。 */
+      var fsOpenState = react.useState(function () { return fsOpenOf(tabId) })
       var fsOpen = fsOpenState[0]
-      var setFsOpen = fsOpenState[1]
+      var setFsOpen = function (next) {
+        rememberFsOpen(tabId, next)
+        fsOpenState[1](next)
+      }
       /* 打开面板时的锚点：优先 ssh 会话的 cwd（远端 $PWD），
          用 remote:别名: 前缀让面板直接落到那台机器那个目录。
          别名取书签名（含 +/中文都可以），宿主按同一个别名登记连接。 */
@@ -7017,6 +7104,7 @@ window.__ModuleLoader__.load({
           fsOpen
             ? jsx(FsPanelDrawer, {
                 t: t,
+                tabId: tabId,
                 initialPath: fsInitialPath,
                 connection: fsConnection,
               })
@@ -11791,6 +11879,10 @@ window.__ModuleLoader__.load({
     exports.__twbShell = {
       remoteBootstrap: remoteBootstrap,
     };
+    /* 测试缝：预览地址是纯字符串逻辑，回归直接驱动。 */
+    exports.__twbPreview = {
+      addressOf: previewAddressOf,
+    };
     /* 测试缝：转发解析与 ssh 命令拼接是纯字符串逻辑，P1 回归直接驱动。 */
     exports.__twbSsh = {
       parseForwardSpec: parseForwardSpec,
@@ -11898,4 +11990,4 @@ window.__ModuleLoader__.load({
     return module.exports;
   },
 });
-/* chunk-rev: terminal=67299e3dc036 fs-panel=43b35a42185a */
+/* chunk-rev: terminal=67299e3dc036 fs-panel=ef37b3e0a4ac */

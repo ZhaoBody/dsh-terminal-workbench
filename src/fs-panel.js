@@ -149,6 +149,11 @@ import { downloadBlobWithProgress, fsApi } from './fs-panel-api.js'
       var react = deps.react
       var t = deps.t
       var h = react.createElement
+      /* 预览回调：由终端工作台注入（落到宿主缓存后用 DSH 自带查看器打开）。
+         缺省时不渲染预览按钮——面板本身可独立使用。 */
+      var onPreview = deps.onPreview
+      /* 浏览位置回调：面板重挂载后按记忆目录恢复，而不是跳回会话 cwd。 */
+      var onCwdChange = deps.onCwdChange
 
       function FsPanel(props) {
         var aliasesState = react.useState([])
@@ -405,6 +410,8 @@ import { downloadBlobWithProgress, fsApi } from './fs-panel-api.js'
         var openDir = function (nextCwd) {
           setSelected([])
           setCwd(nextCwd)
+          /* 上报浏览位置：右侧栏展开会让面板重挂载，记住目录才能接着看。 */
+          if (typeof onCwdChange === 'function') onCwdChange(nextCwd)
         }
 
         var enter = function (entry) {
@@ -757,6 +764,19 @@ import { downloadBlobWithProgress, fsApi } from './fs-panel-api.js'
          * 字节 = 远端文件"的方式。更大的文件走直链（不占前端内存），只显示
          * 远端摘要供人工核对。
          */
+        /* 预览：远端文件请宿主落到缓存，再交给 DSH 自带查看器（图片/PDF/Markdown/
+           Office/代码都能渲染）。失败只影响这一步，留在面板里报错。 */
+        var previewEntry = function (entry) {
+          if (typeof onPreview !== 'function' || entry.type !== 'file') return
+          var target = makeRemotePath(cwd.alias, joinRemotePath(cwd.path, entry.name))
+          setError('')
+          setNotice('')
+          Promise.resolve(onPreview({ name: entry.name, path: target })).catch(function (err) {
+            if (!aliveRef.current) return
+            setError(classifyFsError(err).message)
+          })
+        }
+
         var downloadEntry = function (entry) {
           if (entry.type !== 'file') return
           var target = makeRemotePath(cwd.alias, joinRemotePath(cwd.path, entry.name))
@@ -1324,6 +1344,15 @@ import { downloadBlobWithProgress, fsApi } from './fs-panel-api.js'
             h('span', { key: 'n', className: 'tp-fs-name' }, entry.name),
             h('span', { key: 's', className: 'tp-fs-size' }, entry.type === 'file' ? formatSize(entry.size) : ''),
             h('span', { key: 'o', className: 'tp-fs-ops' }, [
+              entry.type === 'file' && typeof onPreview === 'function'
+                ? h('button', {
+                    key: 'pv',
+                    type: 'button',
+                    className: 'tp-fs-op',
+                    title: text('fs.preview', '预览（用 DSH 查看器打开）'),
+                    onClick: function (event) { event.stopPropagation(); previewEntry(entry) },
+                  }, '👁')
+                : null,
               entry.type === 'file'
                 ? h('button', {
                     key: 'dl',
