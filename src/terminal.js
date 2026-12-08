@@ -17,22 +17,24 @@ import xtermCss from '@xterm/xterm/css/xterm.css'
 import { hasExportableContent, logLocation, saveTerminalLog } from './log-export.js'
 import { loadLogDirectory, saveLogDirectory } from './log-directory-store.js'
 import { runQuickSteps } from './quick-command-runner.js'
+import { createDisposableTasks } from './core/disposable-tasks.js'
 
 const h = React.createElement
 
 /* 键名与默认值的单一来源是入口 client.js（见 window.__dshTerminalWorkbenchSettings）。
    这里只保留同值兜底：chunk 被单独加载（入口未执行）时仍然可用。 */
 const SHARED_SETTINGS = (typeof window !== 'undefined' && window.__dshTerminalWorkbenchSettings) || {}
-const SETTINGS_STORE_KEY = SHARED_SETTINGS.key ?? 'dsh-terminal-workbench.settings'
+const SETTINGS_STORE_KEY = SHARED_SETTINGS.key ?? 'dsh-terminal-workbench.settings.v2'
 const SETTINGS_EVENT = SHARED_SETTINGS.event ?? 'dsh-terminal-workbench:settings-changed'
 
 /** 读统一设置（缺失或损坏时返回空对象，调用方各自兜底）。 */
 function readSettingsStore() {
   try {
-    const raw = window.localStorage.getItem(SETTINGS_STORE_KEY)
+    const v2 = window.localStorage.getItem(SETTINGS_STORE_KEY)
+    const raw = v2 ?? window.localStorage.getItem('dsh-terminal-workbench.settings')
     if (raw === null) return {}
     const parsed = JSON.parse(raw)
-    return parsed !== null && typeof parsed === 'object' ? parsed : {}
+    return parsed !== null && typeof parsed === 'object' && (v2 === null || parsed.version === 2) ? parsed : {}
   } catch (error) {
     return {}
   }
@@ -189,6 +191,16 @@ const FONT_DEFAULT = SHARED_SETTINGS.defaults?.fontSize ?? 13
 
 function readFontSize() {
   try {
+    /* v2 设置（settings.v2 的 fontSize）优先：设置面板写的是 v2，Ctrl+滚轮写的是
+       旧键 FONT_KEY——两套键不同步时以设置面板为准，保证「设置里改字号 → 刷新后
+       保留」。旧键作为兼容回退。 */
+    const settingsKey = SHARED_SETTINGS.key ?? 'dsh-terminal-workbench.settings.v2'
+    const raw = window.localStorage.getItem(settingsKey)
+    if (raw !== null) {
+      const parsed = JSON.parse(raw)
+      const v2Size = Number(parsed?.fontSize)
+      if (Number.isFinite(v2Size) && v2Size >= FONT_MIN && v2Size <= FONT_MAX) return v2Size
+    }
     const value = Number(window.localStorage.getItem(FONT_KEY))
     return Number.isFinite(value) && value >= FONT_MIN && value <= FONT_MAX ? value : FONT_DEFAULT
   } catch (error) {
@@ -202,6 +214,21 @@ function writeFontSize(size) {
   } catch (error) {
     /* 隐私模式禁止 localStorage：字号只在当前标签生效 */
     console.warn('[terminal-workbench] 隐私模式禁止 localStorage：字号只在当前标签生效：', error)
+  }
+  /* Ctrl+滚轮也要把字号同步回 v2 设置，避免设置面板与滚轮两套键漂移
+     （否则刷新后 readFontSize 读到旧值/默认值）。 */
+  try {
+    const settingsKey = SHARED_SETTINGS.key ?? 'dsh-terminal-workbench.settings.v2'
+    const raw = window.localStorage.getItem(settingsKey)
+    const next = raw === null ? {} : JSON.parse(raw)
+    if (next !== null && typeof next === 'object') {
+      next.version = 2
+      next.fontSize = size
+      window.localStorage.setItem(settingsKey, JSON.stringify(next))
+      window.dispatchEvent(new CustomEvent(SETTINGS_EVENT, { detail: next }))
+    }
+  } catch (error) {
+    /* 设置写失败不影响当前标签排版 */
   }
 }
 
@@ -403,13 +430,16 @@ function TerminalScreen(props) {
   const atBottomRef = React.useRef(true)
   const searchInput = React.useRef(null)
 
-  const pendingInput = React.useRef()
+  const lifecycleTasks = React.useRef()
   const current = React.useRef({ state, visible })
   current.current = { state, visible }
 
   React.useLayoutEffect(() => {
     const node = element.current
     if (node === null) return undefined
+    const tasks = createDisposableTasks(window)
+    lifecycleTasks.current = tasks
+    sentInput.current = false
     const xterm = new Terminal({
       minimumContrastRatio: 4.5,
       cursorBlink: true,
@@ -510,10 +540,10 @@ function TerminalScreen(props) {
       }).catch(error => showNotice('粘贴失败：' + error.message, true))
     }
     node.addEventListener('contextmenu', onContextPaste)
-    const measure = () => {
+    const measure = tasks.guard(() => {
       if (node.clientWidth === 0 || node.clientHeight === 0) return
       fitScreen(xterm, fitAddon, current.current.state, model)
-    }
+    })
     /* Ctrl+滚轮缩放字号（electerm 习惯），并持久化到本地。
        必须挂在捕获阶段：xterm 自己也在监听 wheel，当缓冲区还能滚动时它会
        preventDefault + stopPropagation，冒泡阶段我们就收不到了——这正是
@@ -565,11 +595,13 @@ function TerminalScreen(props) {
     const __twbReadyEv = window.__dshTerminalWorkbenchThemes?.readyEvent ?? 'dsh-terminal-workbench:themes-ready'
     window.addEventListener(__twbReadyEv, __twbApplyTheme)
 
-    const observer = new ResizeObserver(() => {
+    let cancelMeasure
+    const observer = new ResizeObserver(tasks.guard(() => {
       measure()
-      /* 面板做入场动画时首帧尺寸可能是过渡值，稍后再量一次。 */
-      window.setTimeout(measure, 90)
-    })
+      /* 面板动画期间只保留最后一次补测，释放时统一取消。 */
+      cancelMeasure?.()
+      cancelMeasure = tasks.schedule(measure, 90)
+    }))
     observer.observe(node)
     if (node.parentElement !== null) observer.observe(node.parentElement)
     /* 分屏/窗口缩放时容器尺寸变化可能不产生 RO 回调（面板在动画层里），
@@ -580,6 +612,7 @@ function TerminalScreen(props) {
     const initial = window.requestAnimationFrame(measure)
 
     return () => {
+      tasks.dispose()
       window.cancelAnimationFrame(initial)
       observer.disconnect()
       window.removeEventListener('resize', onWindowResize)
@@ -592,10 +625,7 @@ function TerminalScreen(props) {
       resultsSub?.dispose()
       scrollSub.dispose()
       input.dispose()
-      if (pendingInput.current !== undefined) {
-        window.clearTimeout(pendingInput.current)
-        pendingInput.current = undefined
-      }
+      lifecycleTasks.current = undefined
       xterm.dispose()
       terminal.current = undefined
       fit.current = undefined
@@ -645,7 +675,9 @@ function TerminalScreen(props) {
         if (xterm.cols !== info.cols || xterm.rows !== info.rows) xterm.resize(info.cols, info.rows)
       }
     }
-    xterm.write(frameType === 'snapshot' ? render.frame.screen : render.frame.data, () => {
+    const tasks = lifecycleTasks.current
+    if (tasks === undefined) return
+    xterm.write(frameType === 'snapshot' ? render.frame.screen : render.frame.data, tasks.guard(() => {
       model.acknowledge(render.revision)
       /* 新建标签携带的初始命令（如 ssh user@host）：首屏落定后只写一次。
          略等一拍，让 shell 先打印提示符，命令不会落在提示符之前。 */
@@ -656,38 +688,37 @@ function TerminalScreen(props) {
         props.initialInput !== ''
       ) {
         sentInput.current = true
-        const timer = window.setTimeout(() => {
+        tasks.schedule(() => {
           try {
             const raw = props.initialInput
+            const writeLine = (line) => {
+              try {
+                model.write(line + '\r')
+              } catch (error) {
+                console.warn('[terminal-workbench] 初始命令写入失败：', error)
+                showNotice('初始命令写入失败：' + error.message, true)
+              }
+            }
             if (raw.indexOf('\r') === -1) {
               model.write(raw + '\r')
             } else {
-              /* 多行初始命令：逐行写入并留出 shell 处理时间，
-                 避免密码/确认提示还没出来就被下一行冲掉。 */
+              /* 子任务与首个延迟归同一挂载所有，避免卸载后继续输入。 */
               const parts = raw.split('\r')
               for (let index = 0; index < parts.length; index += 1) {
-                window.setTimeout(() => {
-                  try {
-                    model.write(parts[index] + '\r')
-                  } catch {
-                    /* 终端可能已关闭：忽略 */
-                  }
-                }, index * 140)
+                tasks.schedule(() => writeLine(parts[index]), index * 140)
               }
             }
-            /* initialInput 只应随一个新标签执行一次。写入后通知外层消费它；
-               会话切换导致本组件重新挂载时，外层不会再把它传回来。 */
+            /* 保留外层一次性消费契约，禁止重挂载重复投递。 */
             if (typeof props.markInitialInputSent === 'function') {
               props.markInitialInputSent(tabId, props.initialInput)
             }
           } catch (error) {
-            /* 终端可能在等待期间被关闭：忽略，不阻断渲染 */
-            console.warn('[terminal-workbench] 终端可能在等待期间被关闭：忽略，不阻断渲染：', error)
+            console.warn('[terminal-workbench] 初始命令投递失败：', error)
+            showNotice('初始命令投递失败：' + error.message, true)
           }
         }, 350)
-        pendingInput.current = timer
       }
-    })
+    }))
   }, [state.render, model])
 
   /* 可写状态与尺寸：几何始终跟随容器，writable 只控制是否接受输入。 */
@@ -1105,6 +1136,20 @@ export function TerminalBody(props) {
   const model = view(tab.id)
   const state = useTerminal(tab.id)
   const theme = useTheme((value) => value)
+  /* 导航参数在绑定丢失时仍可用；已观察到的协议不能随失败快照一起丢失。 */
+  const telnet = React.useRef(false)
+  if (props.protocol === 'telnet' || state?.info?.protocol === 'telnet' || [props.shellPath, state?.info?.shell?.path].some(path => typeof path === 'string' && /^dsh-telnet:/i.test(path))) {
+    telnet.current = true
+  }
+  const recoveryTasks = React.useRef()
+  React.useLayoutEffect(() => {
+    const tasks = createDisposableTasks(window)
+    recoveryTasks.current = tasks
+    return () => {
+      tasks.dispose()
+      recoveryTasks.current = undefined
+    }
+  }, [model])
   /* 在槽位主体读取工作区，再显式传给屏幕，避免中间组件漏传 selector hook。 */
   const workspace = typeof props.useWorkspaces === 'function'
     ? props.useWorkspaces((snapshot) => snapshot.items.find(item => item.sessionIds.includes(props.sessionId)))
@@ -1128,6 +1173,10 @@ export function TerminalBody(props) {
     return () => window.clearTimeout(timer)
   }, [state])
 
+  const recoveryState = React.useRef()
+  recoveryState.current = {
+    dead: state?.issue === 'missingTerminal' || state?.phase === 'failed' || (state === undefined && stale),
+  }
   /* failed 可能是开机过程中的瞬时态（例如刚开就撞上 terminalLimit），
      必须稳定持续一段时间才算真死，否则会把好端端的终端关掉。 */
   const [deadConfirmed, setDeadConfirmed] = React.useState(false)
@@ -1154,6 +1203,10 @@ export function TerminalBody(props) {
       return
     }
     if (reopened.current) return
+    if (telnet.current) {
+      setRecoveryFailed(true)
+      return
+    }
     reopened.current = true
     const now = Date.now()
     const lastAttempt = readMissingReopenAt()
@@ -1162,20 +1215,20 @@ export function TerminalBody(props) {
       return
     }
     writeMissingReopenAt(now)
-    try {
-      /* 旧 PTY 已死但占着终端名额（issue: terminalLimit），先关它再开新的。 */
-      if (typeof props.closeTab === 'function') props.closeTab(tab.id)
-      window.setTimeout(() => {
-        try {
-          if (typeof props.openTab === 'function') props.openTab()
-          else tab.actions.openTab('terminal', { replaceTab: true })
-        } catch (error) {
-          setRecoveryFailed(true)
-        }
-      }, 150)
-    } catch (error) {
-      setRecoveryFailed(true)
-    }
+    const tasks = recoveryTasks.current
+    if (tasks === undefined) return
+    tasks.schedule(() => {
+      /* 关闭和替换归同一受控任务，避免等待期间卸载后打开新标签。 */
+      if (!reopened.current || telnet.current || !recoveryState.current.dead) return
+      try {
+        if (typeof props.closeTab === 'function') props.closeTab(tab.id)
+        if (typeof props.openTab === 'function') props.openTab()
+        else tab.actions.openTab('terminal', { replaceTab: true })
+      } catch (error) {
+        console.warn('[terminal-workbench] 终端恢复失败：', error)
+        tasks.guard(setRecoveryFailed)(true)
+      }
+    }, 150)
   }, [deadConfirmed, tab, props])
 
   if (state === undefined && !stale) return null
@@ -1185,7 +1238,9 @@ export function TerminalBody(props) {
     return h(
       'div',
       { className: 'tp-recovery-failed', role: 'status' },
-      '本地终端恢复失败，请关闭此标签后从加号重新打开。',
+      telnet.current
+        ? 'Telnet 连接已失效，无法自动恢复；请关闭此标签后从书签重新连接。'
+        : '本地终端恢复失败，请关闭此标签后从加号重新打开。',
     )
   }
 

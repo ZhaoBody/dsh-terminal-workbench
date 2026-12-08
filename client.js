@@ -21,6 +21,22 @@
  * 依赖单向（inject 官方服务，provide layout 给对方）；封闭新建（不改内置文件）；
  * 副作用全部挂 ctx.effect，卸载逆序释放。
  *
+ *
+ * ── 导航地图（行号会漂移，以区块名/函数名为准）──
+ * [档案层] 能力探测 / 设置存储 / 书签模型 / 连接记录
+ *   collectCapabilities · credentialServiceAvailable（dsh 能力探测）
+ *   readSettings / writeSettings（localStorage + 宿主文件写回）
+ *   syncFileBookmarks（bookmarks.json → localStorage 合并）
+ *   sshCommand / askpassBootstrap / shellQuote（纯字符串构造，无 dsh 依赖）
+ *   rememberRecent / readRecent（连接记录）
+ * [终端层] 槽位注册与渲染
+ *   applyTerminal（terminal 槽位注册、view、openTab 策略）
+ *   SelectionSend（选区 / SSH 状态胶囊 / 命令块）
+ *   BlockMargin（命令块边距）
+ * [UI 层] 布局与面板
+ *   computeFrame / applyLayout / createLayoutStore（三栏布局）
+ *   AppFrame / CameraDock / AddPopover / CameraPaneRoot / SettingsBody / TerminalGuide
+ * [dsh 适配点] grep -n '\[dsh-adapt\]' client.js —— 升级时只审这些
  * @module dsh-workbench-layout/client
  */
 window.__ModuleLoader__.load({
@@ -41,6 +57,17 @@ window.__ModuleLoader__.load({
     } catch (error) {
       /* 进度信标失败不影响装配 */
     }
+
+    /* connection-policy:start */
+    var __twbConnectionPolicy=(()=>{var i=Object.defineProperty;var f=Object.getOwnPropertyDescriptor;var u=Object.getOwnPropertyNames;var h=Object.prototype.hasOwnProperty;var d=(t,r)=>{for(var e in r)i(t,e,{get:r[e],enumerable:!0})},g=(t,r,e,n)=>{if(r&&typeof r=="object"||typeof r=="function")for(let o of u(r))!h.call(t,o)&&o!==e&&i(t,o,{get:()=>r[o],enumerable:!(n=f(r,o))||n.enumerable});return t};var x=t=>g(i({},"__esModule",{value:!0}),t);var y={};d(y,{bookmarkRequest:()=>L,connectionErrors:()=>l,defaultPort:()=>p,isTelnetDescriptor:()=>c,protocolOf:()=>s,shellRequestErrors:()=>m,shouldSelectShell:()=>S});function s(t={}){return String(t.protocol||"ssh").toLowerCase()}function p(t){return s(t)==="telnet"?23:22}function c(t){return typeof t=="string"&&/^dsh-telnet:/i.test(t)}function S(t){return typeof t=="string"&&t!==""&&!c(t)}function l(t={}){let r={},e=s(t),n=String(t.host??"").trim(),o=String(t.port??"").trim();return["ssh","telnet"].includes(e)||(r.protocol="\u4E0D\u652F\u6301\u7684\u8FDE\u63A5\u534F\u8BAE"),n===""?r.host="\u8BF7\u8F93\u5165\u4E3B\u673A\u5730\u5740":c(n)&&(r.host="\u8BF7\u586B\u5199 hostname \u6216 IP\uFF0C\u4E0D\u80FD\u586B\u5199\u7EC8\u7AEF descriptor"),(!/^\d+$/.test(o)||Number(o)<1||Number(o)>65535)&&(r.port="\u7AEF\u53E3\u5FC5\u987B\u662F 1\u201365535 \u7684\u6574\u6570"),e==="telnet"&&!["crlf","cr","lf"].includes(String(t.txLineEnding||"crlf").toLowerCase())&&(r.txLineEnding="\u8BF7\u9009\u62E9 CRLF\u3001CR \u6216 LF"),r}function L(t={}){let r={...t,port:t.port??p(t)},e=l(r);return Object.keys(e).length>0?{ok:!1,errors:e}:{ok:!0,bookmark:{...r,host:String(r.host).trim(),port:Number(r.port),protocol:s(r)}}}function m(t){if(!c(t))return{};if(!t.startsWith("dsh-telnet:"))return{protocol:"Telnet \u8FDE\u63A5\u914D\u7F6E\u65E0\u6548\uFF0C\u8BF7\u4ECE\u4E66\u7B7E\u91CD\u65B0\u6253\u5F00"};try{let r=JSON.parse(decodeURIComponent(t.slice(11)));return!r||typeof r!="object"||r.protocol!=="telnet"?{protocol:"Telnet \u8FDE\u63A5\u914D\u7F6E\u65E0\u6548\uFF0C\u8BF7\u4ECE\u4E66\u7B7E\u91CD\u65B0\u6253\u5F00"}:l(r)}catch{return{protocol:"Telnet \u8FDE\u63A5\u914D\u7F6E\u65E0\u6548\uFF0C\u8BF7\u4ECE\u4E66\u7B7E\u91CD\u65B0\u6253\u5F00"}}}return x(y);})();
+    /* connection-policy:end */
+    /* credential-migration:start */
+    var __twbCredentialMigration=(()=>{var F=Object.defineProperty;var oe=Object.getOwnPropertyDescriptor;var ae=Object.getOwnPropertyNames;var ce=Object.prototype.hasOwnProperty;var fe=(e,r)=>{for(var t in r)F(e,t,{get:r[t],enumerable:!0})},le=(e,r,t,n)=>{if(r&&typeof r=="object"||typeof r=="function")for(let s of ae(r))!ce.call(e,s)&&s!==t&&F(e,s,{get:()=>r[s],enumerable:!(n=oe(r,s))||n.enumerable});return e};var de=e=>le(F({},"__esModule",{value:!0}),e);var ke={};fe(ke,{CREDENTIAL_MIGRATION_JOURNAL_KEY:()=>x,SETTINGS_V2_KEY:()=>b,clearCredentialSources:()=>Ie,migrateCredentials:()=>we,previewCredentialMigration:()=>Z,previewCredentialMigrationRecovery:()=>ve,previewCredentialSourcesClear:()=>be});var b="dsh-terminal-workbench.settings.v2",x="dsh-terminal-workbench.credential-migration.v2",ue=["settings","bookmarks","sessions","recent"],pe=["id","profileId","name","host","port","user","username","protocol","groupId","group","auth","keyPath","remoteDir","script","setEnv","lang","localDir","description","forwards","identityFile","jumpHost","cameraPrefixes","cameraPrefix","credentialPolicy","credentialRef","credentialRevision","loginPrompt","passwordPrompt","timeout","txLineEnding"],me=["at","contentId","cwd","manual","state"],p=e=>e!==null&&typeof e=="object"&&!Array.isArray(e),P=e=>p(e)&&String(e.protocol||"ssh").toLowerCase()==="ssh",C=e=>p(e)&&["ssh","telnet"].includes(String(e.protocol||"ssh").toLowerCase()),G=e=>String(e.protocol||"ssh").toLowerCase()==="telnet"?23:22,h=e=>C(e)&&typeof e.password=="string"&&e.password!=="",a=e=>{let r=new Error(e);throw r.code=e,r},E=(e,r)=>Object.fromEntries(r.filter(t=>Object.hasOwn(e,t)).map(t=>[t,e[t]]));function g(e,r){try{return e.getItem(r)}catch{return a("storage-read-failed")}}function T(e,r,t){if(e===null)return r;let n;try{n=JSON.parse(e)}catch{return a("storage-corrupt")}return t(n)||a("storage-corrupt"),n}function j(e,r,t){let n=JSON.stringify(t);try{e.setItem(r,n)}catch{return a("storage-write-failed")}g(e,r)!==n&&a("storage-verification-failed")}function K(e){let r=e.sourceKeys;e.journalKey!==void 0&&(typeof e.journalKey!="string"||!e.journalKey||e.journalKey===b)&&a("invalid-journal-key"),(!p(r)||typeof r.settings!="string"||!r.settings)&&a("invalid-source-keys");let t=ue.filter(o=>r[o]!==void 0).map(o=>[o,r[o]]),n=t.map(([,o])=>o);(n.some(o=>typeof o!="string"||!o)||new Set(n).size!==n.length||n.includes(b)||n.includes(e.journalKey||x))&&a("invalid-source-keys");let s=Object.fromEntries(t.map(([o,d])=>[o,g(e.storage,d)])),i={};for(let[o]of t)i[o]=T(s[o],o==="recent"?[]:{},o==="recent"?Array.isArray:p);return i.settings.bookmarks!==void 0&&!Array.isArray(i.settings.bookmarks)&&a("storage-corrupt"),{entries:t,raw:s,data:i}}function w(e){let r=e.profileId??e.id;if(typeof r=="string"&&r)return r;let t=JSON.stringify([e.protocol||"ssh",e.host||"",e.port||G(e),e.username||e.user||"",e.name||""]),n=2166136261;for(let s=0;s<t.length;s++)n=Math.imul(n^t.charCodeAt(s),16777619);return`bm-legacy-${(n>>>0).toString(16)}`}var H=e=>JSON.stringify([String(e.protocol||"ssh").toLowerCase(),e.host||"",String(e.port||G(e)),e.username||e.user||""]);function ge(e){let r=new TextEncoder().encode(e),t="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/",n="";for(let s=0;s<r.length;s+=3){let i=r[s]<<16|(r[s+1]||0)<<8|(r[s+2]||0);n+=t[i>>>18&63]+t[i>>>12&63],n+=s+1<r.length?t[i>>>6&63]:"=",n+=s+2<r.length?t[i&63]:"="}return n}function J(e,r){return typeof e!="string"?!1:/askpass|sshpass|SSH_ASKPASS|umask\s+077\s*&&\s*printf/i.test(e)||/\bbase64\b/.test(e)&&/(?:printf|echo|\bssh\b)/.test(e)?!0:r.some(t=>e.includes(t)||e.includes(ge(t)))}var V=(e,r,t)=>typeof e=="string"&&(P(t)?/^ssh\s+[a-zA-Z0-9_@.\-:/ =]+$/:/^telnet\s+[a-zA-Z0-9_.\-:/ ]+$/).test(e)&&!J(e,r);function W(e,r){if(!Array.isArray(e)||e.length===0||e.length>128||e.some(o=>typeof o!="string"||!o||o.length>2048||/\s/.test(o)))return!1;let t="ssh "+e.join(" ");if(t.length>8192||J(t,r)||/askpass|sshpass|base64|SSH_PW|SSH_ASKPASS|ProxyCommand|LocalCommand|RemoteCommand|KnownHostsCommand/i.test(t)||/(?:password|passwd|token|secret)\s*=/i.test(t))return!1;let n=/^[a-zA-Z0-9_@.\-:/ =~,+\[\]%]+$/,s="bcDEeFIiJLlmOopQRSWw",i=!1;for(let o=0;o<e.length;o++){let d=e[o];if(!n.test(d))return!1;if(d[0]==="-"&&!i){if(d.length>=2&&s.includes(d[1])){if(d.length===2&&(o++,!e[o]||!n.test(e[o])))return!1}else if(!/^-[1246AaBCfGgKkMNnqsTtVvXxYy]+$/.test(d))return!1}else{if(i||d[0]==="-")return!1;i=!0}}return i}function L(e,r=[],t=!1){Array.isArray(r)||a("invalid-file-bookmarks");let n=[...e.data.settings.bookmarks||[]];t===!0&&n.push(...r);for(let f of["bookmarks","sessions"])for(let l of Object.values(e.data[f]||{}))p(l)&&p(l.bookmark)&&n.push(l.bookmark);let s=new Map,i=new Set,o=[],d=0;for(let f of n){p(f)||a("storage-corrupt"),h(f)&&o.push(f.password);let l=w(f),y=s.get(l);y?(d++,H(y)!==H(f)||h(y)&&h(f)&&y.password!==f.password?i.add(l):!h(y)&&h(f)&&s.set(l,{...y,password:f.password})):s.set(l,f)}for(let f of r)p(f)||a("invalid-file-bookmarks"),h(f)&&o.push(f.password);let u=i.size;for(let f of["bookmarks","sessions"])for(let l of Object.values(e.data[f]||{}))p(l)&&P(l.bookmark)&&Object.hasOwn(l,"manualSshArgs")&&(l.manual!==!0||!W(l.manualSshArgs,o))&&u++;for(let f of["bookmarks","sessions"])for(let l of Object.values(e.data[f]||{}))p(l)&&C(l.bookmark)&&l.manual===!0&&l.rawCommand&&!V(l.rawCommand,o,l.bookmark)&&u++;return{byId:s,secrets:[...new Set(o)],duplicates:d,pendingManualCount:u,fileBookmarks:r,importFileCredentials:t===!0,filePasswordIds:new Set(t===!0?r.filter(h).map(w):[])}}function B(e,r){let t=[...e.byId.values()];return{counts:{bookmarks:t.length,passwords:t.filter(h).length,duplicates:e.duplicates,pendingManual:e.pendingManualCount,pendingFileImport:e.importFileCredentials?0:e.fileBookmarks.filter(h).length,filePasswords:e.fileBookmarks.filter(h).length,cacheEntries:["bookmarks","sessions"].reduce((n,s)=>n+Object.keys(r.data[s]||{}).length,0),recent:(r.data.recent||[]).length},ids:t.map(w),protocol:[...new Set(t.map(n=>String(n.protocol||"ssh").toLowerCase()))],pendingManualCount:e.pendingManualCount}}function Z(e){let r=K(e);return B(L(r,e.fileBookmarks,e.importFileCredentials),r)}function M(e,r){for(let[t,n]of r.entries)g(e,n)!==r.raw[t]&&a("source-conflict")}function N(e,r,t,n=!1){if(!C(e))return e;let s=n?E(e,pe):{...e};delete s.password,!s.id&&!s.profileId&&(s.profileId=w(e)),P(e)&&J(s.rawCommand,t)&&delete s.rawCommand;let i=r.get(w(e));return i&&Object.assign(s,i),s}function Q(e,r,t,n){return e==="settings"?{...r,...Array.isArray(r.bookmarks)?{bookmarks:r.bookmarks.map(s=>N(s,t,n))}:{}}:e==="recent"?r.filter(s=>!J(typeof s=="string"?s:s?.command,n)):Object.fromEntries(Object.entries(r).map(([s,i])=>{if(!p(i)||!C(i.bookmark))return[s,i];let o={...E(i,me),bookmark:N(i.bookmark,t,n,!0)};return P(i.bookmark)&&i.manual===!0&&W(i.manualSshArgs,n)&&(o.manualSshArgs=[...i.manualSshArgs]),(i.manual===!0||!P(i.bookmark))&&V(i.rawCommand,n,i.bookmark)&&(o.rawCommand=i.rawCommand),[s,o]}))}var R=e=>({profileId:e.profileId,credentialRef:e.credentialRef,credentialRevision:e.credentialRevision});function X(e,r){let t=T(g(e,r),null,p);if(t===null)return null;(t.version!==2||typeof t.phase!="string"||!Array.isArray(t.saved)||!Array.isArray(t.orphanRefs))&&a("journal-corrupt");for(let n of[...t.saved,...t.orphanRefs])(!p(n)||typeof n.profileId!="string"||typeof n.credentialRef!="string"||!Number.isInteger(n.credentialRevision)||n.credentialRevision<1)&&a("journal-corrupt");return t.pendingProfileIds!==void 0&&(!Array.isArray(t.pendingProfileIds)||t.pendingProfileIds.some(n=>typeof n!="string"))&&a("journal-corrupt"),{...E(t,["version","phase","transactionId","leaseUntil"]),pendingProfileIds:t.pendingProfileIds||[],saved:t.saved.map(R),orphanRefs:t.orphanRefs.map(R)}}function he(e){return e?[...new Set(e.pendingProfileIds||[])]:[]}function ee(e,r){let t=new Set(he(e));for(let n of[...e?.saved||[],...e?.orphanRefs||[]])r.filePasswordIds.has(n.profileId)&&t.add(n.profileId);return[...t]}function ye(e,r){(!Array.isArray(e)||e.length!==r.length)&&a("invalid-recovery-plan");let t=new Set;for(let n of e)(!p(n)||Object.keys(n).some(s=>!["profileId","credentialRef","revision"].includes(s))||typeof n.profileId!="string"||!r.includes(n.profileId)||t.has(n.profileId)||typeof n.credentialRef!="string"||!n.credentialRef||!Number.isSafeInteger(n.revision)||n.revision<0)&&a("invalid-recovery-plan"),t.add(n.profileId);return e}async function re(e,r){typeof e.credentialClient?.describe!="function"&&a("recovery-describe-unavailable");let t=e.timeoutMs??15e3;(!Number.isFinite(t)||t<=0||t>3e5)&&a("invalid-timeout");let n;try{n=await te(()=>e.credentialClient.describe(e.ownerSession,r),t,()=>{})}catch{return a("host-describe-failed")}return(!p(n)||n.ok===!1||typeof n.credentialRef!="string"||!n.credentialRef||!Number.isSafeInteger(n.revision)||n.revision<0||typeof n.configured!="boolean")&&a("host-describe-invalid"),{profileId:r,credentialRef:n.credentialRef,revision:n.revision,configured:n.configured}}async function ve(e){try{let r=K(e),t=L(r,e.fileBookmarks,e.importFileCredentials),n=e.journalKey||x,s=g(e.storage,n),i=X(e.storage,n);i&&["saving","prepared"].includes(i.phase)&&i.leaseUntil>Date.now()&&a("migration-in-progress");let o=ee(i,t),d=[];for(let u of o)d.push(await re(e,u));return g(e.storage,n)!==s&&a("recovery-conflict"),{status:o.length?"recovery-required":"not-required",profiles:d}}catch(r){return{status:"error",code:typeof r?.code=="string"?r.code:"recovery-preview-failed",profiles:[]}}}function Y(e){(!p(e)||e.ok===!1)&&a("host-save-failed");let r=e.credentialRef,t=e.credentialRevision??e.revision;return(typeof r!="string"||!r||!Number.isInteger(t)||t<1)&&a("host-result-invalid"),{credentialPolicy:"remember",credentialRef:r,credentialRevision:t}}async function te(e,r,t){let n,s=!1,i=Promise.resolve().then(e);i.then(o=>{s&&t(o)},()=>{});try{return await Promise.race([i,new Promise((o,d)=>{n=setTimeout(()=>{s=!0;let u=new Error("host-timeout");u.code="host-timeout",d(u)},r)})])}finally{clearTimeout(n)}}async function we(e){let r,t,n,s=!1,i=e.storage,o=e.journalKey||x,d=()=>{n!==void 0&&g(i,o)!==n&&a("journal-conflict"),j(i,o,r),n=JSON.stringify(r)};try{let u=K(e),f=L(u,e.fileBookmarks,e.importFileCredentials);if(t=B(f,u),e.confirmed!==!0)return{status:"preview",...t};if(f.pendingManualCount)return{status:"pending-manual",...t};e.plan&&(!Array.isArray(e.plan.ids)||JSON.stringify([...e.plan.ids].sort())!==JSON.stringify([...t.ids].sort()))&&a("plan-conflict"),(!e.credentialClient||typeof e.credentialClient.save!="function"||!p(e.ownerSession)&&(typeof e.ownerSession!="string"||!e.ownerSession))&&a("invalid-client");let l=e.timeoutMs??15e3;(!Number.isFinite(l)||l<=0||l>3e5)&&a("invalid-timeout");let y=g(i,b),k=T(y,{},p);y!==null&&k.version!==2&&a("unsupported-v2-version"),k.bookmarks!==void 0&&!Array.isArray(k.bookmarks)&&a("storage-corrupt"),(k.bookmarks||[]).some(h)&&a("v2-plaintext-conflict"),n=g(i,o);let v=X(i,o);v&&["saving","prepared"].includes(v.phase)&&v.leaseUntil>Date.now()&&a("migration-in-progress");let _=ee(v,f);if(_.length&&e.recoveryPlan===void 0)return{status:"recovery-required",code:"host-outcome-unknown",recoveryProfileIds:_,committed:!1,...t};let U=new Map;if(e.recoveryPlan!==void 0){let c=ye(e.recoveryPlan,_);for(let m of c){h(f.byId.get(m.profileId))||a("recovery-source-missing");let I=await re(e,m.profileId);(I.credentialRef!==m.credentialRef||I.revision!==m.revision)&&a("recovery-conflict"),U.set(m.profileId,m.revision)}}let ne=new Map([...v?.orphanRefs||[],...v?.saved||[]].map(c=>[c.profileId,c.credentialRevision])),S=new Map;for(let c of k.bookmarks||[])p(c)&&typeof c.credentialRef=="string"&&Number.isInteger(c.credentialRevision)&&S.set(w(c),E(c,["credentialPolicy","credentialRef","credentialRevision"]));r={version:2,phase:"saving",transactionId:globalThis.crypto?.randomUUID?.()||`${Date.now()}-${Math.random().toString(16).slice(2)}`,leaseUntil:Date.now()+l*(t.counts.passwords+1)+5e3,pendingProfileIds:v?.pendingProfileIds||[],saved:[],orphanRefs:[...v?.orphanRefs||[],...v&&v.phase!=="complete"&&v.phase!=="cleanup-pending"?v.saved:[]].map(R)},M(i,u),g(i,b)!==y&&a("target-conflict"),d();for(let[c,m]of f.byId){if(!h(m))continue;let I=U.get(c)??(f.filePasswordIds.has(c)?0:S.get(c)?.credentialRevision??ne.get(c)??m.credentialRevision??0),D={profileId:c,policy:"remember",password:m.password,...I===void 0?{}:{revision:I}};r.pendingProfileIds=[...new Set([...r.pendingProfileIds,c])],d();let $;try{$=await te(()=>e.credentialClient.save(e.ownerSession,D),l,A=>{try{let se=Y(A);g(i,o)===n&&(r.orphanRefs.push(R({profileId:c,...se})),r.pendingProfileIds=r.pendingProfileIds.filter(ie=>ie!==c),d())}catch{}})}catch(A){a(A?.code==="host-timeout"?"host-timeout":"host-save-failed")}let q=Y($);r.pendingProfileIds=r.pendingProfileIds.filter(A=>A!==c),S.set(c,q),r.saved.push(R({profileId:c,...q})),d(),M(i,u),g(i,b)!==y&&a("target-conflict")}let O=new Map;for(let c of[...k.bookmarks||[],...f.byId.values()])p(c)||a("storage-corrupt"),O.set(w(c),N(c,S,f.secrets));for(let c of f.fileBookmarks)if(!O.has(w(c))){let m=N(c,S,f.secrets);C(c)&&!S.has(w(c))&&(delete m.credentialRef,delete m.credentialRevision,m.credentialPolicy="session"),O.set(w(c),m)}let z={...u.data.settings,...k,version:2,bookmarks:[...O.values()]};r.phase="prepared",d(),M(i,u),g(i,b)!==y&&a("target-conflict"),j(i,b,z),s=!0,r.phase="cleanup-pending",d();for(let[c,m]of[...u.entries].reverse()){if(u.raw[c]===null)continue;g(i,u.entries.find(([D])=>D==="settings")[1])!==u.raw.settings&&a("source-conflict"),g(i,b)!==JSON.stringify(z)&&a("target-conflict"),g(i,m)!==u.raw[c]&&a("source-conflict");let I=Q(c,u.data[c],S,f.secrets);JSON.stringify(I)!==u.raw[c]&&j(i,m,I)}return r.phase="complete",d(),{status:"complete",committed:!0,...t}}catch(u){let f=typeof u?.code=="string"?u.code:"migration-failed";if(r){r.phase=s?"cleanup-pending":f.includes("conflict")?"conflict":"host-failed",s||(r.orphanRefs=[...r.orphanRefs,...r.saved].map(R));try{d()}catch{}}return{status:s?"cleanup-pending":"error",code:f,committed:s,...t||{}}}}function be(e){return Z(e)}function Ie(e){try{let r=K(e),t=L(r,e.fileBookmarks,e.importFileCredentials),n=B(t,r);if(e.confirmed!==!0)return{status:"preview",...n};if(t.pendingManualCount)return{status:"pending-manual",...n};M(e.storage,r);for(let[s,i]of[...r.entries].reverse())r.raw[s]!==null&&(g(e.storage,i)!==r.raw[s]&&a("source-conflict"),j(e.storage,i,Q(s,r.data[s],new Map,t.secrets)));return{status:"complete",...n}}catch(r){return{status:"error",code:typeof r?.code=="string"?r.code:"clear-failed"}}}return de(ke);})();
+    /* credential-migration:end */
+    /* ssh-bootstrap:start */
+    var __twbSshBootstrap=(()=>{var e=Object.defineProperty;var h=Object.getOwnPropertyDescriptor;var r=Object.getOwnPropertyNames;var n=Object.prototype.hasOwnProperty;var i=(s,_)=>{for(var p in _)e(s,p,{get:_[p],enumerable:!0})},c=(s,_,p,u)=>{if(_&&typeof _=="object"||typeof _=="function")for(let t of r(_))!n.call(s,t)&&t!==p&&e(s,t,{get:()=>_[t],enumerable:!(u=h(_,t))||u.enumerable});return s};var a=s=>c(e({},"__esModule",{value:!0}),s);var w={};i(w,{remoteBootstrap:()=>b});function $(s){return"'"+s.replace(/'/g,"'\\''")+"'"}function b(s){let _=[],p="/dev/shm/.dsh-twb-zsh."+"[A-Za-z0-9]".repeat(8);return _.push('case "$TERM" in dumb | "" | unknown) export TERM=xterm-256color ;; esac'),_.push("printf '\\033[2J\\033[H'"),typeof s=="string"&&s!==""&&_.push("cd "+$(s)+" 2>/dev/null"),_.push('case "$(basename "${SHELL:-/bin/sh}")" in'),_.push("*zsh*)"),_.push("  __twb_original_umask=$(umask)"),_.push("  umask 077"),_.push('  d=$(mktemp -d /dev/shm/.dsh-twb-zsh.XXXXXXXX) || { printf "%s\\n" DSH_ZSH_BOOTSTRAP_FAILED >&2; exit 125; }'),_.push('  case "$d" in '+p+') ;; *) printf "%s\\n" DSH_ZSH_BOOTSTRAP_FAILED >&2; exit 125 ;; esac'),_.push('  [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || { printf "%s\\n" DSH_ZSH_BOOTSTRAP_FAILED >&2; exit 125; }'),_.push("  __twb_zsh_cleanup() {"),_.push('    case "$d" in '+p+")"),_.push('      [ ! -e "$d" ] && [ ! -L "$d" ] && return 0'),_.push('      [ -d "$d" ] && [ ! -L "$d" ] && [ -O "$d" ] || return 1'),_.push('      rm -rf -- "$d" ;;'),_.push("      *) return 1 ;;"),_.push("    esac"),_.push("  }"),_.push("  __twb_zsh_cleanup_preserve_status() {"),_.push("    local __twb_previous_rc=$?"),_.push('    __twb_zsh_cleanup || printf "%s\\n" DSH_ZSH_CLEANUP_FAILED >&2'),_.push('    return "$__twb_previous_rc"'),_.push("  }"),_.push("  __twb_zsh_add_cleanup_trap() {"),_.push('    local __twb_signal="$1" __twb_previous __twb_handler'),_.push('    __twb_previous=$(trap -p "$__twb_signal")'),_.push('    if [ -n "$__twb_previous" ]; then'),_.push("      __twb_previous=${__twb_previous#trap -- }"),_.push("      __twb_previous=${__twb_previous% *}"),_.push('      eval "__twb_handler=$__twb_previous"'),_.push('      trap "__twb_zsh_cleanup_preserve_status; $__twb_handler" "$__twb_signal"'),_.push('    elif [ "$__twb_signal" = EXIT ]; then'),_.push("      trap __twb_zsh_cleanup EXIT"),_.push("    else"),_.push('      trap "__twb_zsh_cleanup; trap - $__twb_signal; kill -s $__twb_signal \\"\\$\\$\\"" "$__twb_signal"'),_.push("    fi"),_.push("  }"),_.push('  for __twb_signal in EXIT HUP INT TERM; do __twb_zsh_add_cleanup_trap "$__twb_signal"; done'),_.push('  chmod 700 -- "$d" || { printf "%s\\n" DSH_ZSH_BOOTSTRAP_FAILED >&2; exit 125; }'),_.push("  ( set -o noclobber"),_.push('  { cat "$HOME/.zshrc" 2>/dev/null'),_.push(`    printf "\\ntypeset -gr __twb_zsh_private_dir='%s'\\n" "$d"`),_.push("    cat <<'TWBH'"),_.push("__twb_precmd() {"),_.push("  local __twb_rc=$?"),_.push(`  printf '\\033]133;D;%s\\007' "$__twb_rc"`),_.push("  printf '\\033]133;A\\007'"),_.push(`  printf '\\033]7;%s\\007' "$PWD"`),_.push("}"),_.push("__twb_preexec() {"),_.push("  printf '\\033]133;C\\007'"),_.push("}"),_.push("if (( ${+precmd_functions} )); then"),_.push("  precmd_functions=(__twb_precmd ${precmd_functions:#__twb_precmd})"),_.push("else"),_.push("  precmd_functions=(__twb_precmd)"),_.push("fi"),_.push("if (( ${+preexec_functions} )); then"),_.push("  preexec_functions=(__twb_preexec ${preexec_functions:#__twb_preexec})"),_.push("else"),_.push("  preexec_functions=(__twb_preexec)"),_.push("fi"),_.push('if [[ -n "${PS1-}" && "${PS1-}" != *"133;B"* ]]; then'),_.push(`  PS1="$PS1%{$(printf '\\033]133;B\\007')%}"`),_.push("fi"),_.push("__twb_zshexit() {"),_.push('  local __twb_directory="${__twb_zsh_private_dir-}"'),_.push('  case "$__twb_directory" in '+p+")"),_.push('    [ ! -e "$__twb_directory" ] && [ ! -L "$__twb_directory" ] && return 0'),_.push('    [ -d "$__twb_directory" ] && [ ! -L "$__twb_directory" ] && [ -O "$__twb_directory" ] || return 1'),_.push('    rm -rf -- "$__twb_directory" ;;'),_.push("    *) return 1 ;;"),_.push("  esac"),_.push("}"),_.push("if (( ${+zshexit_functions} )); then"),_.push("  zshexit_functions=(__twb_zshexit ${zshexit_functions:#__twb_zshexit})"),_.push("else"),_.push("  if (( ${+functions[zshexit]} )); then"),_.push('    functions[__twb_previous_zshexit]="${functions[zshexit]}"'),_.push('    zshexit() { local __twb_rc=$?; __twb_zshexit; __twb_previous_zshexit "$@"; return $__twb_rc }'),_.push("  else"),_.push("    zshexit() { __twb_zshexit }"),_.push("  fi"),_.push("fi"),_.push("TWBH"),_.push('  } > "$d/.zshrc" ) || { printf "%s\\n" DSH_ZSH_BOOTSTRAP_FAILED >&2; exit 125; }'),_.push('  umask "$__twb_original_umask"'),_.push('  ZDOTDIR="$d" exec "${SHELL:-zsh}" ;;'),_.push("*bash*)"),_.push(`  exec bash --rcfile <( { cat "$HOME/.bashrc" 2>/dev/null; cat <<'TWBH'`),_.push("__twb_precmd() {"),_.push("  local __twb_rc=$?"),_.push(`  printf '\\033]133;D;%s\\007' "$__twb_rc"`),_.push("  printf '\\033]133;A\\007'"),_.push(`  printf '\\033]7;%s\\007' "$PWD"`),_.push("}"),_.push('if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then'),_.push('  PROMPT_COMMAND=(__twb_precmd "${PROMPT_COMMAND[@]}")'),_.push("else"),_.push('  PROMPT_COMMAND="__twb_precmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"'),_.push("fi"),_.push('case "${PS0-}" in'),_.push('  *"133;C"*) ;;'),_.push(`  *) PS0='\\033]133;C\\007'"\${PS0-}" ;;`),_.push("esac"),_.push('case "${PS1-}" in'),_.push('  *"133;B"*) ;;'),_.push('  *) PS1="${PS1-}\\[\\033]133;B\\007\\]" ;;'),_.push("esac"),_.push("TWBH"),_.push("  } ) -i ;;"),_.push("*)"),_.push('  exec "${SHELL:-/bin/sh}" ;;'),_.push("esac"),_.join(`
+`)}return a(w);})();
+    /* ssh-bootstrap:end */
 
     var react = require("react");
     var reactDom = require("react-dom");
@@ -385,8 +412,8 @@ window.__ModuleLoader__.load({
       ".wb-main-col{flex-direction:column;min-width:0;display:flex;overflow:hidden}",
       ".wb-handle{cursor:col-resize;z-index:11;touch-action:none;width:8px;margin-left:-4px;position:absolute;top:0;bottom:0}",
       ".wb-handle:hover,.wb-handle[data-active]{background:var(--dsw-alias-brand-primary,#4f6ef2);opacity:.35}",
-      ".wb-pop{box-sizing:border-box;z-index:1000;position:fixed;display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,#2c2c2e);background:var(--tp-surface,#121214);box-shadow:0 18px 48px rgba(0,0,0,.55);max-height:calc(100vh - 16px);overflow:auto}",
-      ".wb-pop-title{font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary,#111827)}",
+      ".wb-pop{box-sizing:border-box;z-index:1000;position:fixed;display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,#2c2c2e);background:var(--tp-surface,#121214);box-shadow:0 18px 48px rgba(0,0,0,.55);height:min(720px,calc(100vh - 16px));min-height:0;overflow:hidden}",
+      ".wb-pop-title{flex:none;font-size:14px;font-weight:600;color:var(--dsw-alias-label-primary,#111827)}",
       ".wb-pop-input{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:7px;border:.5px solid var(--dsw-alias-border-l1);background:var(--tp-surface,#121214);color:var(--dsw-alias-label-primary,#111827);font-size:13px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;outline:none}",
       ".wb-pop-input:focus{border-color:var(--dsw-alias-brand-primary,#4f6ef2)}",
       ".wb-pop-row{display:flex;flex-wrap:wrap;gap:6px}",
@@ -401,8 +428,8 @@ window.__ModuleLoader__.load({
       ".wb-pop-item:hover{background:var(--dsw-alias-bg-layer-2,#f3f4f6)}",
       ".wb-pop-text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}",
       ".wb-pop-dot{width:8px;height:8px;border-radius:2px;flex:none}",
-      ".wb-pop-empty{font-size:12px;color:var(--dsw-alias-label-secondary,#9ca3af)}",
-      /* 标签栏溢出时让标签横向滚动，加号固定在右端，永远不被裁掉。 */
+      ".wb-pop-bookmarks{flex:1 1 auto;min-height:0;overflow:auto;scrollbar-width:thin}",
+      ".wb-pop-recent{max-height:132px;min-height:0;overflow:auto;scrollbar-width:thin}",      /* 标签栏溢出时让标签横向滚动，加号固定在右端，永远不被裁掉。 */
       ".wb-terminal-col div:has(> [data-dockkit-add-tab]){overflow-x:auto;overflow-y:hidden;scrollbar-width:none}",
       ".wb-terminal-col div:has(> [data-dockkit-add-tab])::-webkit-scrollbar{height:0}",
       ".wb-terminal-col [data-dockkit-add-tab]{position:sticky;right:0;z-index:2;background:var(--dsw-alias-bg-layer-1,var(--dsw-alias-bg-base))}",
@@ -451,7 +478,11 @@ window.__ModuleLoader__.load({
       ".tp-scroll-bottom{position:absolute;right:16px;bottom:16px;z-index:4;width:28px;height:28px;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,#3f3f46);background:var(--dsw-alias-bg-layer-1,#1b1b1f);color:inherit;box-shadow:0 4px 14px #0000004d;cursor:pointer}",
       ".tp-scroll-bottom:hover{background:#2a2a31}",
       ".wb-form{display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:10px;background:#00000006}",
-      ".wb-form-row{display:flex;align-items:center;gap:10px}",
+             ".wb-form-section{display:flex;flex-direction:column;gap:7px;padding:9px 10px;border:1px solid #ffffff14;border-radius:8px;background:#ffffff05}",
+       ".wb-form-section-title{font-size:11px;font-weight:600;letter-spacing:.04em;opacity:.72}",
+       ".wb-form-section-note{font-size:11px;line-height:1.45;color:#fbbf24}",
+       ".wb-form-hidden{display:none!important}",
+       ".wb-form-row{display:flex;align-items:center;gap:10px}",
       ".wb-form-label{flex:0 0 96px;font-size:12px;opacity:.72}",
       ".wb-form-row .wb-set-input{flex:1}",
       ".wb-set-port-inline{flex:0 0 88px !important}",
@@ -1217,7 +1248,7 @@ window.__ModuleLoader__.load({
       readBookmarks().forEach(function (bookmark) {
         if (typeof bookmark.id !== 'string' || bookmark.id === '') return
         map[bookmark.id] = {
-          bookmark: bookmark,
+          bookmark: publicBookmark(bookmark),
           owner: cameraOwnerForTerminalBookmarkWithGroups(bookmark, groups),
         }
       })
@@ -2387,7 +2418,8 @@ window.__ModuleLoader__.load({
 
     /* ---------- 统一设置（本地存储 + 变更事件，终端侧监听即生效） ---------- */
 
-    var SETTINGS_KEY = 'dsh-terminal-workbench.settings'
+    var LEGACY_SETTINGS_KEY = 'dsh-terminal-workbench.settings'
+    var SETTINGS_KEY = 'dsh-terminal-workbench.settings.v2'
     var SETTINGS_EVENT = 'dsh-terminal-workbench:settings-changed'
 
     var SETTINGS_DEFAULTS = { fontSize: 13, copyOnSelect: true, theme: 'default', bookmarks: [], quickCommands: [], sshAutoReconnect: false }
@@ -2572,10 +2604,20 @@ window.__ModuleLoader__.load({
 
     function readSettings() {
       var stored = {}
+      var hasV2 = false
       try {
         var raw = window.localStorage.getItem(SETTINGS_KEY)
-        if (raw !== null) stored = JSON.parse(raw) ?? {}
+        if (raw !== null) {
+          hasV2 = true
+          stored = JSON.parse(raw) ?? {}
+          if (stored.version !== 2) return Object.assign({}, SETTINGS_DEFAULTS, { unsupportedVersion: true })
+          stored.bookmarks = (Array.isArray(stored.bookmarks) ? stored.bookmarks : []).map(publicBookmark)
+        } else {
+          var legacy = window.localStorage.getItem(LEGACY_SETTINGS_KEY)
+          if (legacy !== null) stored = Object.assign({}, JSON.parse(legacy) || {}, { pendingCredentialMigration: true })
+        }
       } catch (error) {
+        if (hasV2) return Object.assign({}, SETTINGS_DEFAULTS, { unsupportedVersion: true })
         stored = {}
       }
       /* 兼容早期独立键（字号、选中即复制已各自存过）。
@@ -2590,20 +2632,120 @@ window.__ModuleLoader__.load({
         /* 存储不可用时用默认值 */
         console.warn('[terminal-workbench] 存储不可用时用默认值：', error)
       }
+      try {
+        var legacySource = JSON.parse(window.localStorage.getItem(LEGACY_SETTINGS_KEY) || '{}')
+        if ((legacySource.bookmarks || []).some(function (mark) { return typeof mark.password === 'string' && mark.password !== '' })) stored.pendingCredentialMigration = true
+        ;[SSH_BOOKMARK_STORE_KEY, SSH_SESSION_STORE_KEY].forEach(function (key) {
+          if (typeof key !== 'string') return
+          var cache = JSON.parse(window.localStorage.getItem(key) || '{}')
+          if (legacySshCacheNeedsMigration(cache)) stored.pendingCredentialMigration = true
+        })
+      } catch (error) { /* 不修改损坏的旧源，显式迁移预览会报告失败。 */ }
       return Object.assign({}, SETTINGS_DEFAULTS, stored)
     }
 
-    function writeSettings(patch) {
-      var next = Object.assign({}, readSettings(), patch)
+    /** 唯一公开书签投影；编辑草稿和旧凭据不进入持久化或事件。 */
+    function publicBookmark(mark) {
+      var next = Object.assign({}, mark)
+      /* 0.2.1 有宿主凭据托管：公开书签脱敏，密码不进 localStorage。
+         dsh 0.2.2+ 没有托管（credentialServiceAvailable()===false）：
+         按用户要求让密码随书签保存在浏览器本地，askpass 引导自动登录。 */
+      if (credentialServiceAvailable()) delete next.password
+      delete next.rawCommand
+      delete next.groupName
+      return next
+    }
+
+    function credentialClient() {
+      return pluginCtx && typeof pluginCtx.get === 'function' ? pluginCtx.get('webTerminals') : undefined
+    }
+
+    /**
+     * dsh 0.2.2-rc.5 起 Web 终端模型（ClientTerminals）移除了连接凭据托管：
+     * saveConnectionCredential / describeConnectionCredential / prepareSsh 都不存在。
+     * 凭据相关的 UI 与保存流程必须先探测能力，再决定走托管还是「连接时交互输入」。
+     */
+    function credentialServiceAvailable() {
       try {
-        window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(next))
-        window.localStorage.setItem(LEGACY_FONT_KEY, String(next.fontSize))
-        window.localStorage.setItem(LEGACY_COPY_KEY, String(next.copyOnSelect))
+        var client = credentialClient()
+        return !!(client && typeof client.saveConnectionCredential === 'function')
       } catch (error) {
-        /* 存储不可用时仍然广播，让当前会话生效 */
-        console.warn('[terminal-workbench] 存储不可用时仍然广播，让当前会话生效：', error)
+        return false
       }
+    }
+
+    /**
+     * 能力探测（调试/升级用）：浏览器 console 里调用 window.__twbCapabilities()
+     * 返回当前 dsh 适配层实际可用的能力。升级 dsh 后先看这里，再对照
+     * DEPENDENCIES.zh.md 的依赖表决定改哪。
+     */
+    function collectCapabilities() {
+      var client
+      try {
+        client = credentialClient()
+      } catch (error) {
+        client = undefined
+      }
+      return {
+        webTerminals: client !== undefined,
+        secureConnection: !!(client && typeof client.prepareSsh === 'function'),
+        telnetSecure: !!(client && typeof client.prepareTelnet === 'function'),
+        credentialHost: !!(client && typeof client.saveConnectionCredential === 'function'),
+        terminalView: !!(client && typeof client.view === 'function'),
+        windowHolds: !!(client && typeof client.retainTabs === 'function'),
+        shellLaunch: !!(client && typeof client.launchShells === 'function'),
+      }
+    }
+    try {
+      window.__twbCapabilities = collectCapabilities
+    } catch (error) {
+      /* 非浏览器环境忽略 */
+    }
+
+    function writeSettings(patch, origin) {
+      var current = readSettings()
+      if (current.unsupportedVersion) throw new Error('设置版本不受支持，未覆盖现有数据')
+      var next = Object.assign({}, current, patch, { version: 2 })
+      delete next.pendingCredentialMigration
+      next.bookmarks = (Array.isArray(next.bookmarks) ? next.bookmarks : []).map(publicBookmark)
+      /* v2 写入失败必须向调用者报告，不能广播成功。旧源保留供显式迁移。 */
+      var serialized = JSON.stringify(next)
+      window.localStorage.setItem(SETTINGS_KEY, serialized)
+      if (window.localStorage.getItem(SETTINGS_KEY) !== serialized) throw new Error('设置持久化校验失败')
       window.dispatchEvent(new CustomEvent(SETTINGS_EVENT, { detail: next }))
+      /* Phase 2：书签权威源同步——用户操作（非文件合并回写）时把书签写回宿主
+         文件，让 AI/脚本改的文件与 UI 改的 localStorage 双向一致。
+         fire-and-forget：写回失败不阻塞 UI，localStorage 仍是本地权威。 */
+      if (origin !== 'file-sync') {
+        try {
+          var bookmarksChanged =
+            patch !== undefined &&
+            patch !== null &&
+            (patch.bookmarks !== undefined || patch.bookmarkGroups !== undefined)
+          if (bookmarksChanged && typeof fetch === 'function') {
+            void fetch('/__dsh-terminal-workbench/bookmarks', {
+              method: 'PUT',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                bookmarkGroups: next.bookmarkGroups || [],
+                bookmarks: next.bookmarks || [],
+              }),
+            }).catch(function () {})
+          }
+          /* 快捷命令同样写回宿主种子文件（用户改完快捷命令即持久化到文件）。 */
+          var quickChanged =
+            patch !== undefined && patch !== null && patch.quickCommands !== undefined
+          if (quickChanged && typeof fetch === 'function') {
+            void fetch('/__dsh-terminal-workbench/quick-commands', {
+              method: 'PUT',
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({ quickCommands: next.quickCommands || [] }),
+            }).catch(function () {})
+          }
+        } catch (error) {
+          /* 写回失败不阻塞 UI */
+        }
+      }
       return next
     }
 
@@ -2882,6 +3024,9 @@ window.__ModuleLoader__.load({
        也不会因为文件没变而被重新加回来。文件内容改了，对应条目才重新生效。 */
 
     var FILE_BOOKMARKS_URL = '/__dsh-terminal-workbench/bookmarks.json'
+    /* 文件凭据仅此闭包持有；不挂window、不写storage、不发事件。刷新后重新读取源文件。 */
+    var FILE_CREDENTIAL_DRAFTS = []
+    var FILE_CREDENTIAL_GENERATION = 0
     var FILE_BOOKMARKS_SEEN_KEY = 'dsh-terminal-workbench.file-bookmarks-seen'
 
     function fileBookmarkHash(text) {
@@ -2971,6 +3116,8 @@ window.__ModuleLoader__.load({
             console.warn('[terminal-workbench] 书签文件不是合法 JSON，已跳过：', error)
             return false
           }
+          FILE_CREDENTIAL_DRAFTS = []
+          FILE_CREDENTIAL_GENERATION += 1
           var source = Array.isArray(payload) ? { bookmarks: payload } : payload
           if (
             source === null ||
@@ -3014,6 +3161,15 @@ window.__ModuleLoader__.load({
               changed = true
             }
             var key = bookmarkIdentityOf(mark)
+            /* 0.2.1：带密码书签进「凭据草稿」，等用户显式迁移到宿主托管。
+               dsh 0.2.2+ 没有宿主凭据托管（迁移入口也已隐藏）：密码随书签
+               直接进入 localStorage（用户要求「记住密码」），不再卡在草稿里
+               ——否则 90 条带密码书签会只剩无密码的十几条，看起来像"书签丢了"。 */
+            if (typeof mark.password === 'string' && mark.password !== '' && credentialServiceAvailable()) {
+              FILE_CREDENTIAL_DRAFTS.push(mark)
+              return
+            }
+            mark = publicBookmark(mark)
             var stamp = JSON.stringify(mark)
             if (seen[key] === stamp) {
               nextSeen[key] = stamp
@@ -3031,11 +3187,58 @@ window.__ModuleLoader__.load({
           } catch (error) {
             /* 记不住"上次导入"只会导致下次重复合并，不影响本次 */
           }
-          if (changed) writeSettings({ bookmarkGroups: groups, bookmarks: marks })
+          if (changed) writeSettings({ bookmarkGroups: groups, bookmarks: marks }, 'file-sync')
+          window.dispatchEvent(new CustomEvent('dsh-terminal-workbench:file-credentials-ready'))
           return changed
         })
         .catch(function (error) {
           console.warn('[terminal-workbench] 书签文件读取失败，已跳过：', error)
+          return false
+        })
+    }
+
+    /**
+     * 拉取并合并快捷命令文件种子（quick-commands.json）。
+     * 合并规则：按 id（无 id 按 name）对号入座，文件条目覆盖同 id/同名，
+     * 其余本地条目保留——与书签种子同一套语义。
+     */
+    function syncFileQuickCommands() {
+      if (typeof fetch !== 'function') return Promise.resolve(false)
+      return fetch('/__dsh-terminal-workbench/quick-commands', { cache: 'no-store' })
+        .then(function (response) {
+          return response !== undefined && response.ok ? response.json() : undefined
+        })
+        .then(function (payload) {
+          if (payload === undefined || payload === null) return false
+          var list = Array.isArray(payload)
+            ? payload
+            : Array.isArray(payload.quickCommands)
+              ? payload.quickCommands
+              : undefined
+          if (list === undefined) return false
+          var settings = readSettings()
+          var merged = normalizeQuickCommandList(settings.quickCommands).slice()
+          var changed = false
+          list.forEach(function (raw) {
+            var normalized = normalizeQuickCommandList([raw])[0]
+            if (normalized === undefined) return
+            var key = normalized.id || 'name:' + normalized.name
+            var at = merged.findIndex(function (item) {
+              return (item.id || 'name:' + item.name) === key
+            })
+            if (at < 0) {
+              merged.push(normalized)
+              changed = true
+            } else if (JSON.stringify(merged[at]) !== JSON.stringify(normalized)) {
+              merged[at] = normalized
+              changed = true
+            }
+          })
+          if (changed) writeSettings({ quickCommands: merged }, 'file-sync')
+          return changed
+        })
+        .catch(function (error) {
+          console.warn('[terminal-workbench] 快捷命令文件读取失败，已跳过：', error)
           return false
         })
     }
@@ -3180,13 +3383,27 @@ window.__ModuleLoader__.load({
       return (hash >>> 0).toString(16)
     }
 
-    function rememberSshBookmark(command, bookmark) {
-      SSH_BOOKMARK_BY_COMMAND[command] = bookmark
+    function legacySshCacheNeedsMigration(store) {
+      return Object.keys(store).some(function (key) {
+        var entry = store[key]
+        return entry && ((entry.bookmark && typeof entry.bookmark.password === 'string' && entry.bookmark.password !== '') || (entry.rawCommand && !safeManualCommand(entry.rawCommand)))
+      })
+    }
+
+    var TRUSTED_GENERATED_SSH = new Set()
+    function rememberSshBookmark(command, bookmark, trustedGenerated) {
+      if (trustedGenerated === true) {
+        TRUSTED_GENERATED_SSH.add(command)
+        if (TRUSTED_GENERATED_SSH.size > SSH_BOOKMARK_STORE_LIMIT) TRUSTED_GENERATED_SSH.delete(TRUSTED_GENERATED_SSH.values().next().value)
+      }
+      SSH_BOOKMARK_BY_COMMAND[command] = publicBookmark(bookmark)
+      if (!TRUSTED_GENERATED_SSH.has(command) && !safeManualCommand(command)) return
       try {
         var raw = window.localStorage.getItem(SSH_BOOKMARK_STORE_KEY)
         var store = raw === null ? {} : JSON.parse(raw)
         if (store === null || typeof store !== 'object') store = {}
-        store[sshTextFingerprint(command)] = { at: Date.now(), bookmark: bookmark }
+        if (legacySshCacheNeedsMigration(store)) return
+        store[sshTextFingerprint(command)] = { at: Date.now(), bookmark: publicBookmark(bookmark) }
         var keys = Object.keys(store)
         if (keys.length > SSH_BOOKMARK_STORE_LIMIT) {
           keys.sort(function (left, right) {
@@ -3207,7 +3424,7 @@ window.__ModuleLoader__.load({
         var store = JSON.parse(raw)
         var entry = store[sshTextFingerprint(command)]
         if (entry !== null && typeof entry === 'object' && entry.bookmark !== null && typeof entry.bookmark === 'object') {
-          return entry.bookmark
+          return publicBookmark(entry.bookmark)
         }
       } catch (error) {
         /* 存储损坏就当没有，别让重连入口跟着挂掉。 */
@@ -3236,13 +3453,16 @@ window.__ModuleLoader__.load({
         var raw = window.localStorage.getItem(SSH_SESSION_STORE_KEY)
         var store = raw === null ? {} : JSON.parse(raw)
         if (store === null || typeof store !== 'object') store = {}
+        if (legacySshCacheNeedsMigration(store)) return
         store[String(tabId)] = {
           at: Date.now(),
           /* 稳定地址随条目一起存：布局恢复换了 tabId 也能按内容地址找回。 */
           contentId: sshContentIdOf(tabId) ?? '',
-          bookmark: session.bookmark,
+          bookmark: publicBookmark(session.bookmark),
           cwd: typeof session.cwd === 'string' ? session.cwd : '',
-          rawCommand: typeof session.rawCommand === 'string' ? session.rawCommand : '',
+          profileId: session.bookmark.profileId || session.bookmark.id || '',
+          /* 已校验SSH参数是结构化连接元数据，不存rawCommand或生成引导脚本。 */
+          manualSshArgs: session.manual === true && safeManualCommand(session.rawCommand) ? session.rawCommand.trim().split(/\s+/).slice(1) : undefined,
           manual: session.manual === true,
           /* 断开状态也要记：刷新页面后如果 ssh 已经死了，恢复成"已断开"，
              重连入口才不会被"已连接"的假象藏起来。 */
@@ -3269,9 +3489,9 @@ window.__ModuleLoader__.load({
       if (entry === null || typeof entry !== 'object') return undefined
       if (entry.bookmark === null || typeof entry.bookmark !== 'object') return undefined
       return {
-        bookmark: entry.bookmark,
+        bookmark: publicBookmark(entry.bookmark),
         cwd: typeof entry.cwd === 'string' && entry.cwd !== '' ? entry.cwd : undefined,
-        rawCommand: typeof entry.rawCommand === 'string' && entry.rawCommand !== '' ? entry.rawCommand : undefined,
+        rawCommand: Array.isArray(entry.manualSshArgs) && entry.manualSshArgs.every(function (arg) { return typeof arg === 'string' }) && safeManualCommand('ssh ' + entry.manualSshArgs.join(' ')) ? 'ssh ' + entry.manualSshArgs.join(' ') : undefined,
         manual: entry.manual === true,
         state:
           entry.state === 'disconnected' || entry.state === 'connecting'
@@ -4217,7 +4437,7 @@ window.__ModuleLoader__.load({
       var bookmark = sshBookmarkByInput(command)
       if (bookmark === undefined) return false
       var session = {
-        bookmark: bookmark,
+        bookmark: publicBookmark(bookmark),
         rawCommand: command,
         manual: true,
         state: 'disconnected',
@@ -4468,118 +4688,10 @@ window.__ModuleLoader__.load({
      * cd 到起始目录 → 按 $SHELL 装 OSC7 钩子 → exec 用户 shell（保持交互会话）。
      * bash 用 --rcfile 接进程替换（管道，零文件）；zsh 只能用 ZDOTDIR 目录，
      * 放 /dev/shm 内存盘并自清；其它 shell 只保证 cd，不做钩子。
-     * 原则：远端不落持久文件——异常断开也没有东西可残留。
+     * 共享引导模块负责随机临时目录与普通退出清理；SIGKILL残留仅含非秘密配置。
      */
     function remoteBootstrap(remoteDir) {
-      var lines = []
-      /* TERM 修正：本地 PTY 的 TERM=dumb 会经 ssh 原样带到远端，readline 在
-         dumb 终端下不启用交互式补全（Tab 直接失效，实测踩过）。远端是
-         伪终端、有能力处理光标控制序列，统一修成 xterm-256color；
-         用户显式设置的其它 TERM 不动。 */
-      lines.push('case "$TERM" in dumb | "" | unknown) export TERM=xterm-256color ;; esac')
-      /* 清屏：ssh 命令本体很长（base64 引导脚本 + 保活 + askpass），本地 shell
-         的行编辑器（zsh 的 zle 不走 tty echo，stty -echo 挡不住它）会把投递
-         内容显示在屏上；渲染层重挂载还会重放一次投递。与其逐层堵回显，不如
-         在远端 shell 就绪瞬间把整屏清掉——用户看到的连接过程是干净的。用
-         ANSI 序列而非 clear 命令，不依赖远端 terminfo。 */
-      lines.push("printf '\\033[2J\\033[H'")
-      if (typeof remoteDir === 'string' && remoteDir !== '') {
-        lines.push("cd " + shellQuote(remoteDir) + " 2>/dev/null")
-      }
-      lines.push('case "$(basename "${SHELL:-/bin/sh}")" in')
-      lines.push('*zsh*)')
-      /* zsh 的 ZDOTDIR 必须是真实目录，没法像 bash 那样走进程替换。
-         放 /dev/shm（内存盘）：不落持久盘，退出时 zshexit 自删；工控机长期
-         不重启，所以连接时再扫一遍——已死进程留下的目录先清掉，防止
-         异常断开（kill/断网/关窗）的残留一直占着内存盘。 */
-      lines.push('  d="/dev/shm/.dsh-twb-zsh.$$"')
-      lines.push('  for x in /dev/shm/.dsh-twb-zsh.*; do')
-      lines.push('    [ -d "$x" ] || continue')
-      lines.push('    [ "$x" = "$d" ] && continue')
-      lines.push('    p="${x##*.}"')
-      lines.push('    kill -0 "$p" 2>/dev/null || rm -rf "$x"')
-      lines.push('  done')
-      lines.push('  mkdir -p "$d"')
-      lines.push("  { cat \"$HOME/.zshrc\" 2>/dev/null; cat <<'TWBH'")
-      /* zsh：precmd_functions / preexec_functions 是官方钩子数组，
-         用 prepend 而不是覆盖 `precmd()`，用户自己的钩子（主题、direnv、
-         zsh-vi-mode）继续执行。precmd 放最前面，才能拿到上一条命令真实的 $?。 */
-      lines.push('__twb_precmd() {')
-      lines.push('  local __twb_rc=$?')
-      lines.push('  printf \'\\033]133;D;%s\\007\' "$__twb_rc"')
-      lines.push('  printf \'\\033]133;A\\007\'')
-      lines.push('  printf \'\\033]7;%s\\007\' "$PWD"')
-      lines.push('}')
-      lines.push('__twb_preexec() {')
-      lines.push('  printf \'\\033]133;C\\007\'')
-      lines.push('}')
-      /* 用户可能在 .zshrc 里 setopt nounset；先判断数组存在再展开，
-         否则 `${precmd_functions:#...}` 会把整个会话打断。 */
-      lines.push('if (( ${+precmd_functions} )); then')
-      lines.push('  precmd_functions=(__twb_precmd ${precmd_functions:#__twb_precmd})')
-      lines.push('else')
-      lines.push('  precmd_functions=(__twb_precmd)')
-      lines.push('fi')
-      lines.push('if (( ${+preexec_functions} )); then')
-      lines.push('  preexec_functions=(__twb_preexec ${preexec_functions:#__twb_preexec})')
-      lines.push('else')
-      lines.push('  preexec_functions=(__twb_preexec)')
-      lines.push('fi')
-      /* B 标记必须贴在提示符末尾：A 在 precmd 里打，B 只能借 PS1 的
-         非打印区输出，否则拿不到"提示符结束、命令输入开始"的列位置。 */
-      lines.push('if [[ -n "${PS1-}" && "${PS1-}" != *"133;B"* ]]; then')
-      lines.push('  PS1="$PS1%{$(printf \'\\033]133;B\\007\')%}"')
-      lines.push('fi')
-      /* 退出即删本会话目录。exec 后 PID 不变，zsh 里的 $$ 与目录后缀一致；
-         异常断开走不到 zshexit，由下一次连接的清扫逻辑兜底。 */
-      lines.push('__twb_zshexit() { rm -rf "/dev/shm/.dsh-twb-zsh.$$" 2>/dev/null }')
-      lines.push('if (( ${+zshexit_functions} )); then')
-      lines.push('  zshexit_functions=(__twb_zshexit ${zshexit_functions:#__twb_zshexit})')
-      lines.push('else')
-      /* zsh < 5.0.8 没有 zshexit_functions，退化为 zshexit 函数。 */
-      lines.push('  zshexit() { __twb_zshexit }')
-      lines.push('fi')
-      lines.push('TWBH')
-      lines.push('  } > "$d/.zshrc"')
-      lines.push('  ZDOTDIR="$d" exec "${SHELL:-zsh}" ;;')
-      lines.push('*bash*)')
-      /* 进程替换：rcfile 只存在于 <(...) 的管道里（/dev/fd/N），不落任何路径。
-         异常断开（kill/断网/关窗）也没有文件可残留，比"写完再删"可靠。
-         远端没有 /dev/fd 的极端环境（非 Linux）拿不到 rc，退化为普通 bash
-         会话——功能降级，但不会留下任何东西。 */
-      lines.push("  exec bash --rcfile <( { cat \"$HOME/.bashrc\" 2>/dev/null; cat <<'TWBH'")
-      /* bash：PROMPT_COMMAND 负责 D/A/OSC7（prepend，先拿到真实 $?），
-         PS0 负责 C（bash 4.4+ 的"读完命令、执行前"钩子，比 DEBUG trap 干净，
-         不会和用户已有的 DEBUG trap 打架）。 */
-      lines.push('__twb_precmd() {')
-      lines.push('  local __twb_rc=$?')
-      lines.push('  printf \'\\033]133;D;%s\\007\' "$__twb_rc"')
-      lines.push('  printf \'\\033]133;A\\007\'')
-      lines.push('  printf \'\\033]7;%s\\007\' "$PWD"')
-      lines.push('}')
-      lines.push('if [[ "$(declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then')
-      lines.push('  PROMPT_COMMAND=(__twb_precmd "${PROMPT_COMMAND[@]}")')
-      lines.push('else')
-      lines.push('  PROMPT_COMMAND="__twb_precmd${PROMPT_COMMAND:+;$PROMPT_COMMAND}"')
-      lines.push('fi')
-      /* ${PS0-}/${PS1-}：用户 .bashrc 可能开了 set -u。 */
-      lines.push('case "${PS0-}" in')
-      lines.push('  *"133;C"*) ;;')
-      /* PS0 不走 readline 的提示符宽度计算，不能用 \\[ \\]（会留下
-         SOH/STX 控制字节）；直接让 prompt 展开把八进制转成 ESC/BEL。 */
-      lines.push('  *) PS0=\'\\033]133;C\\007\'"${PS0-}" ;;')
-      lines.push('esac')
-      lines.push('case "${PS1-}" in')
-      lines.push('  *"133;B"*) ;;')
-      lines.push('  *) PS1="${PS1-}\\[\\033]133;B\\007\\]" ;;')
-      lines.push('esac')
-      /* 进程替换没有文件可删：rc 读完管道即关闭，异常断开也不留残骸。 */
-      lines.push('TWBH')
-      lines.push('  } ) -i ;;')
-      lines.push('*)')
-      lines.push('  exec "${SHELL:-/bin/sh}" ;;')
-      lines.push('esac')
-      return lines.join('\n')
+      return __twbSshBootstrap.remoteBootstrap(remoteDir)
     }
 
     /** 本地 shell 里的断开信标：ssh 一退出（掉线/exit/被踢）就发一条 OSC777。 */
@@ -4613,7 +4725,7 @@ window.__ModuleLoader__.load({
      */
     function parseSshCommandLine(text) {
       var value = String(text ?? '').trim()
-      if (value === '') return undefined
+      if (value === '' || !safeManualCommand(value)) return undefined
       if (/[\r\n]/.test(value)) return undefined
       /* 工作台生成的命令带断开信标/引导脚本，已经由书签路径处理。 */
       if (value.indexOf(SSH_ECHO_MARK) !== -1) return undefined
@@ -4937,6 +5049,9 @@ window.__ModuleLoader__.load({
     }
 
     function sshCommand(bookmark) {
+      /* dsh 0.2.2-rc.5 移除了宿主凭据托管。按用户要求恢复 v1 行为：密码随书签
+         保存在浏览器本地，命令里走 askpass 引导（密码写 /dev/shm 内存盘，
+         base64 注入，不落持久盘）自动喂给 ssh；不再强制先迁移凭据。 */
       var port = Number(bookmark.port)
       var auth = typeof bookmark.auth === 'string' ? bookmark.auth : 'agent'
       var body = ['ssh']
@@ -5038,7 +5153,7 @@ window.__ModuleLoader__.load({
         port: bookmark.port,
         auth: bookmark.auth,
         keyPath: bookmark.keyPath,
-        password: bookmark.password,
+        profileId: bookmark.profileId || bookmark.id,
         remoteDir: bookmark.remoteDir,
         localDir: bookmark.localDir,
         script: bookmark.script,
@@ -5052,8 +5167,164 @@ window.__ModuleLoader__.load({
            少了这两项就会出现"重连后跳板/隧道莫名其妙没了"。 */
         jumpHost: bookmark.jumpHost,
         forwards: bookmark.forwards,
-      })
+      }, true)
       return command
+    }
+
+    function bookmarkDefaultPort(bookmark) {
+      return __twbConnectionPolicy.defaultPort(bookmark)
+    }
+
+    function bookmarkConnectionErrors(bookmark) {
+      return __twbConnectionPolicy.connectionErrors(bookmark)
+    }
+
+    /** 无效书签不生成命令，也不进入重连持久化；旧书签只补缺失端口。 */
+    function prepareBookmarkConnection(bookmark) {
+      var request = __twbConnectionPolicy.bookmarkRequest(bookmark)
+      if (!request.ok) return request
+      var mark = request.bookmark
+      var protocol = mark.protocol || 'ssh'
+      var options = protocol === 'telnet' ? {
+        host: mark.host, port: mark.port, username: mark.user || '',
+        loginPrompt: mark.loginPrompt || '', passwordPrompt: mark.passwordPrompt || '',
+        txLineEnding: String(mark.txLineEnding || 'crlf').toLowerCase(), timeout: 15000,
+      } : {
+        host: mark.host, port: mark.port, user: mark.user || '', auth: mark.auth || 'agent',
+        keyPath: mark.keyPath || '', jumpHost: jumpHostSpec(mark.jumpHost),
+        forwards: normalizeForwardDrafts(mark.forwards), remoteDir: mark.remoteDir || '',
+        localDir: mark.localDir || '', script: mark.script || '', lang: mark.lang || '', setEnv: mark.setEnv || '',
+      }
+      var revision = mark.credentialRevision ?? mark.revision
+      var validRevision = Number.isSafeInteger(revision) && revision > 0 && revision < Number.MAX_SAFE_INTEGER
+      var hasProfile = typeof mark.credentialRef === 'string' && mark.credentialRef !== '' || validRevision
+      /* 旧源密码仅进兼容请求体；不可同时带 profile，亦不写入公开连接参数。 */
+      if (readSettings().pendingCredentialMigration && (protocol === 'telnet' || mark.auth === 'password') && typeof mark.password === 'string' && mark.password !== '' && !hasProfile) {
+        options.password = mark.password
+      } else if (hasProfile) {
+        options.profileId = mark.profileId || mark.id
+        if (validRevision) options.credentialRevision = revision
+      }
+      /* dsh 0.2.2-rc.5 起 Host 移除了安全连接 API（prepareSsh/prepareTelnet 等），
+         连接降级为「本地 shell 内执行命令」。这里预生成命令供命令模式使用；
+         旧宿主（0.2.1）仍走 prepareSsh，多余字段被忽略。密码书签同样生成命令：
+         密码由 askpass 引导（/dev/shm 内存盘 + base64）自动喂给 ssh。 */
+      var command
+      try {
+        command = protocol === 'telnet'
+          ? 'telnet ' + shellQuote(mark.host) + (Number(mark.port) > 0 && Number(mark.port) !== 23 ? ' ' + shellQuote(String(mark.port)) : '')
+          : sshCommand(mark)
+      } catch (error) {
+        command = undefined
+      }
+      var prepared = { ok: true, protocol: mark.protocol || 'ssh', profileId: mark.profileId || mark.id, options: options, name: mark.name || mark.host }
+      if (command !== undefined) prepared.command = command
+      return prepared
+    }
+
+    function connectionNotice(errors) {
+      return Object.keys(errors).map(function (key) { return errors[key] }).join('；')
+    }
+
+    /** 设置事件只携带书签身份；凭据由消费组件从当前设置同步读取。 */
+    function connectSettingsBookmark(bookmark) {
+      var validation = __twbConnectionPolicy.bookmarkRequest(bookmark)
+      if (!validation.ok) return validation
+      var mark = validation.bookmark
+      if (typeof mark.id !== 'string' || mark.id === '') return { ok: false, errors: { bookmarkId: '请先保存书签再连接' } }
+      document.dispatchEvent(new CustomEvent('dsh-terminal-workbench:open-ssh', { detail: { bookmarkId: mark.id, name: mark.name || mark.host, protocol: mark.protocol || 'ssh' } }))
+      return { ok: true }
+    }
+
+    function validTelnetRef(ref) {
+      return typeof ref === 'string' && /^[A-Za-z0-9_.-]{1,128}$/.test(ref)
+    }
+
+    /** 只信可见会话，不能用可能被隐藏槽位覆盖的 LAST_SESSION_ID 发起连接。 */
+    function selectedTerminalSession() {
+      var nodes = Array.prototype.slice.call(document.querySelectorAll('[data-sidebar-right-session]'))
+      var node = nodes.find(function (el) { return el.closest('[hidden]') === null && el.getAttribute('aria-hidden') !== 'true' })
+      return node ? node.getAttribute('data-sidebar-right-session') : undefined
+    }
+
+    /** 每个组件独立拥有请求；取消后的晚到引用必须撤销，不能再开标签。 */
+    function useConnectionLaunch(sessionId, currentSession, prepare, revoke, openTab, setError) {
+      var attempt = react.useRef(null)
+      var session = react.useRef(sessionId)
+      session.current = sessionId
+      var cancel = function () {
+        if (attempt.current) attempt.current.abort()
+        attempt.current = null
+      }
+      react.useEffect(function () { return cancel }, [sessionId])
+      react.useEffect(function () {
+        if (typeof MutationObserver === 'undefined') return undefined
+        var observer = new MutationObserver(function () {
+          if (attempt.current && currentSession() !== attempt.current.sessionId) cancel()
+        })
+        observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['hidden', 'aria-hidden', 'data-sidebar-right-session'], childList: true })
+        return function () { observer.disconnect() }
+      }, [])
+      var start = async function (request) {
+        cancel()
+        var id = currentSession()
+        var protocolName = request.protocol === 'ssh' ? 'SSH' : 'Telnet'
+        if (typeof id !== 'string' || id === '') { setError('无法确认当前会话，请重新选择会话'); return }
+        /* dsh 0.2.2-rc.5 移除了 Host 安全连接 API（prepareSsh/prepareTelnet 等）：
+           降级为「本地 shell 内执行 ssh/telnet 命令」。终端标签仍是原生 Web 终端，
+           断开检测（OSC777/屏幕/本地提示符）与退避重连走命令路径，自动重连可用。 */
+        if (typeof prepare !== 'function' || typeof revoke !== 'function') {
+          if (typeof request.command !== 'string' || request.command === '') {
+            setError('无法生成' + protocolName + '连接命令，请检查书签')
+            return
+          }
+          var commandController = new AbortController()
+          commandController.sessionId = id
+          attempt.current = commandController
+          var commandActive = function () {
+            return attempt.current === commandController && !commandController.signal.aborted && currentSession() === id && session.current === sessionId
+          }
+          setError('')
+          try {
+            await openTab(
+              { initialInput: request.command, title: request.name, protocol: request.protocol, profileId: request.profileId },
+              commandActive,
+            )
+          } catch (error) {
+            if (commandActive()) setError('打开' + protocolName + '终端标签失败，请重试')
+          } finally {
+            if (attempt.current === commandController) attempt.current = null
+          }
+          return
+        }
+        var controller = new AbortController()
+        controller.sessionId = id
+        attempt.current = controller
+        var result, opened = false, failureStage = '准备连接'
+        var active = function () { return attempt.current === controller && !controller.signal.aborted && currentSession() === id && session.current === sessionId }
+        setError('')
+        try {
+          var hostClient = credentialClient()
+          var prepareConnection = request.protocol === 'ssh' ? (hostClient && typeof hostClient.prepareSsh === 'function' ? hostClient.prepareSsh.bind(hostClient) : undefined) : prepare
+          if (typeof prepareConnection !== 'function') throw new Error('安全连接服务不可用')
+          result = await prepareConnection(id, request.options, controller.signal)
+          if (!active()) return
+          failureStage = '校验安全引用'
+          if (!result || result.protocol !== request.protocol || !validTelnetRef(result.connectionRef) || !Number.isFinite(result.expiresAt) || result.expiresAt <= Date.now()) throw new Error('控制器返回的安全连接引用无效')
+          failureStage = '打开终端标签'
+          await openTab({ connectionRef: result.connectionRef, protocol: request.protocol, title: request.name, profileId: request.profileId }, active)
+          opened = true
+        } catch (error) {
+          if (active()) setError('安全' + protocolName + '连接失败，请重新连接。' + failureStage + '阶段失败。' + (request.protocol === 'ssh' ? '请检查主机、端口、认证方式及凭据状态' : '检查主机、端口和提示符；此版本仅支持默认或简单文本提示符'))
+        } finally {
+          if (result && typeof result.connectionRef === 'string' && !opened) {
+            try { await revoke(id, result.connectionRef) }
+            catch (error) { console.warn('[terminal-workbench] 撤销未使用的' + protocolName + '引用失败') }
+          }
+          if (attempt.current === controller) attempt.current = null
+        }
+      }
+      return { start: start, cancel: cancel }
     }
 
     /** 设置内容本体：原生设置分区与右键对话框共用这一份。 */
@@ -5069,21 +5340,141 @@ window.__ModuleLoader__.load({
       var commandEditing = commandEditState[0]
       var setCommandEditing = commandEditState[1]
       var editingState = react.useState(null)
+      var migrationPreview = react.useRef(null)
+      var migrationNoticeState = react.useState('')
+      var migrationNotice = migrationNoticeState[0]
+      var setMigrationNotice = migrationNoticeState[1]
+      var migrationBusyState = react.useState(false)
+      var migrationBusy = migrationBusyState[0]
+      var setMigrationBusy = migrationBusyState[1]
+      // 同步锁防止同一帧重复点击；状态驱动按钮与可见反馈。
+      var migrationInFlight = react.useRef(false)
+      var migrationRecoveryState = react.useState(null)
+      var migrationRecovery = migrationRecoveryState[0]
+      var setMigrationRecovery = migrationRecoveryState[1]
       var editing = editingState[0]
       var setEditing = editingState[1]
+      var passwordVisibleState = react.useState(false)
+      var passwordVisible = passwordVisibleState[0]
+      var setPasswordVisible = passwordVisibleState[1]
+      var customPortState = react.useState(false)
+      var customPort = customPortState[0]
+      var setCustomPort = customPortState[1]
+      var bookmarkErrorsState = react.useState({})
+      var bookmarkErrors = bookmarkErrorsState[0]
+      var setBookmarkErrors = bookmarkErrorsState[1]
+      var editBookmark = function (draft) {
+        setPasswordVisible(false)
+        setCustomPort(draft !== null && String(draft.port ?? '').trim() !== String(bookmarkDefaultPort(draft)))
+        setBookmarkErrors({})
+        setEditing(draft)
+      }
 
       react.useEffect(function () {
         var refresh = function () {
           setSettings(readSettings())
         }
         document.addEventListener('dsh-terminal-workbench:open-settings', refresh)
+        window.addEventListener('dsh-terminal-workbench:file-credentials-ready', refresh)
         return function () {
           document.removeEventListener('dsh-terminal-workbench:open-settings', refresh)
+          window.removeEventListener('dsh-terminal-workbench:file-credentials-ready', refresh)
         }
       }, [])
 
       var apply = function (patch) {
-        setSettings(writeSettings(patch))
+        try { var next = writeSettings(patch); setSettings(next); return next }
+        catch (error) { setNotice('保存失败，未更新设置。请检查本地存储后重试'); throw error }
+      }
+
+      var migrationOptions = function (fileMode) {
+        var client = credentialClient()
+        if (!client) throw new Error('unavailable')
+        return {
+          storage: window.localStorage,
+          ownerSession: selectedTerminalSession(),
+          ...(fileMode ? { fileBookmarks: FILE_CREDENTIAL_DRAFTS.slice(), importFileCredentials: true } : {}),
+          sourceKeys: { settings: LEGACY_SETTINGS_KEY, sessions: SSH_SESSION_STORE_KEY, bookmarks: SSH_BOOKMARK_STORE_KEY, recent: RECENT_KEY },
+          credentialClient: {
+            save: function (owner, request) { if (typeof client.saveConnectionCredential !== 'function') throw new Error('unavailable'); return client.saveConnectionCredential(owner, request) },
+            describe: function (owner, profileId) { if (typeof client.describeConnectionCredential !== 'function') throw new Error('unavailable'); return client.describeConnectionCredential(owner, profileId) },
+          },
+        }
+      }
+      var runCredentialMigration = async function (recoveryPlan) {
+        if (migrationInFlight.current) return
+        migrationInFlight.current = true
+        setMigrationBusy(true)
+        try {
+          if (typeof __twbCredentialMigration === 'undefined') throw new Error('unavailable')
+          if (!migrationPreview.current) { setMigrationNotice('请先预览迁移数量，再确认迁移'); return }
+          var preview = migrationPreview.current
+          if (preview.fileMode && preview.generation !== FILE_CREDENTIAL_GENERATION) { setMigrationNotice('源文件已更新，请重新预览后确认导入'); return }
+          var options = Object.assign(migrationOptions(preview.fileMode), { confirmed: true, plan: preview.plan || preview })
+          if (recoveryPlan) options.recoveryPlan = recoveryPlan
+          setMigrationNotice('正在迁移凭据，请稍候…')
+          var result = await __twbCredentialMigration.migrateCredentials(options)
+          if (result && result.status === 'complete') {
+            if (preview.fileMode && preview.generation !== FILE_CREDENTIAL_GENERATION) {
+              setSettings(readSettings())
+              setMigrationNotice('本轮文件书签已保存；源文件在保存期间更新，新草稿已保留，请重新预览导入')
+              return
+            }
+            if (preview.fileMode) {
+              var imported = readSettings().bookmarks
+              var seen = readSeenFileBookmarks()
+              FILE_CREDENTIAL_DRAFTS.forEach(function (draft) {
+                var saved = imported.find(function (mark) { return (mark.profileId || mark.id) === (draft.profileId || draft.id) })
+                if (!saved || !saved.credentialRef) throw new Error('file import incomplete')
+                seen[bookmarkIdentityOf(draft)] = JSON.stringify(publicBookmark(saved))
+              })
+              window.localStorage.setItem(FILE_BOOKMARKS_SEEN_KEY, JSON.stringify(seen))
+              FILE_CREDENTIAL_DRAFTS = []
+              FILE_CREDENTIAL_GENERATION += 1
+            }
+            setSettings(readSettings())
+            window.dispatchEvent(new CustomEvent(SETTINGS_EVENT, { detail: readSettings() }))
+            setMigrationRecovery(null)
+            setMigrationNotice('凭据迁移完成')
+          } else if (result && (result.status === 'recovery-required' || result.code === 'host-outcome-unknown' || result.code === 'host-save-failed')) {
+            setMigrationRecovery({ required: true, profiles: null })
+            setMigrationNotice('宿主保存结果未知。请先读取当前凭据状态，再明确确认是否用旧密码替换；不会自动覆盖')
+          } else if (result && result.status === 'pending-manual') {
+            setMigrationNotice('迁移包含冲突或无法安全处理的手输命令，请先人工核对旧记录；旧数据已保留')
+          } else if (result && result.status === 'cleanup-pending') {
+            setMigrationNotice('公开设置已保存，旧副本清理尚未完成。请重试迁移完成清理')
+          } else if (result && (result.code === 'migration-in-progress' || result.code === 'host-timeout')) {
+            setMigrationRecovery({ required: true, profiles: null })
+            setMigrationNotice('宿主保存仍在处理中或结果未知，请稍后读取恢复状态；不会自动再次保存')
+          } else {
+            setMigrationNotice('凭据迁移失败，旧数据已保留；请检查存储和宿主后重试')
+          }
+        } catch (error) { setMigrationNotice('凭据迁移失败，旧数据已保留；请检查存储和宿主后重试') }
+        finally { migrationInFlight.current = false; setMigrationBusy(false) }
+      }
+      var previewCredentialRecovery = async function () {
+        if (migrationInFlight.current) return
+        migrationInFlight.current = true
+        setMigrationBusy(true)
+        setMigrationNotice('正在读取宿主公开凭据状态，请稍候…')
+        try {
+          if (typeof __twbCredentialMigration === 'undefined' || typeof __twbCredentialMigration.previewCredentialMigrationRecovery !== 'function') throw new Error('unavailable')
+          var result = await __twbCredentialMigration.previewCredentialMigrationRecovery(migrationOptions(migrationPreview.current && migrationPreview.current.fileMode))
+          if (!result || result.status === 'error') throw new Error('recovery failed')
+          if (result.status === 'not-required') {
+            setMigrationRecovery(null)
+            setMigrationNotice('宿主结果已明确，无需覆盖恢复；请重新确认迁移继续')
+            return
+          }
+          if (result.status !== 'recovery-required' || !Array.isArray(result.profiles) || result.profiles.length === 0) throw new Error('invalid recovery')
+          var profiles = result.profiles.map(function (item) {
+            if (typeof item.profileId !== 'string' || typeof item.credentialRef !== 'string' || !Number.isInteger(item.revision)) throw new Error('invalid metadata')
+            return { profileId: item.profileId, credentialRef: item.credentialRef, revision: item.revision, configured: item.configured === true }
+          })
+          setMigrationRecovery({ required: true, profiles: profiles })
+          setMigrationNotice('已读取宿主公开凭据状态。继续将使用旧密码替换下列当前记录，请明确确认')
+        } catch (error) { setMigrationNotice('读取宿主恢复状态失败，请稍后重试；不会自动覆盖凭据') }
+        finally { migrationInFlight.current = false; setMigrationBusy(false) }
       }
 
       var importElecterm = function (event) {
@@ -5092,11 +5483,12 @@ window.__ModuleLoader__.load({
         if (file === undefined) return
         file.text().then(function (text) {
           var result = importElectermBookmarks(JSON.parse(text), settings)
+          if (result.bookmarks.some(function (mark) { return typeof mark.password === 'string' && mark.password !== '' })) { setNotice('导入包含旧凭据，请通过迁移流程保存到宿主；尚未写入浏览器'); return }
           var next = writeSettings({ bookmarkGroups: result.bookmarkGroups, bookmarks: result.bookmarks })
           setSettings(next)
           window.alert('已导入 ' + result.imported + ' 条 electerm 书签')
         }).catch(function (error) {
-          window.alert('导入失败：' + (error && error.message ? error.message : 'JSON 格式不正确'))
+          setNotice('导入失败，请检查文件格式和存储后重试')
         })
       }
 
@@ -5107,6 +5499,7 @@ window.__ModuleLoader__.load({
       var blankBookmark = function () {
         return {
           id: 'bm-' + Date.now().toString(36),
+           protocol: 'ssh',
           name: '',
           host: '',
           port: '22',
@@ -5129,24 +5522,50 @@ window.__ModuleLoader__.load({
 
       var bookmarkForm = function () {
         var setEdit = function (key, value) {
-          var next = Object.assign({}, editing)
-          next[key] = value
-          setEditing(next)
+          setEditing(function (current) { return Object.assign({}, current, { [key]: value }) })
+          setBookmarkErrors(function (current) {
+            var next = Object.assign({}, current)
+            delete next[key]
+            return next
+          })
+          if (key === 'auth') setPasswordVisible(false)
+          if (key === 'port') setCustomPort(String(value).trim() !== String(bookmarkDefaultPort(editing)))
         }
-        var field = function (label, key, placeholder, extraClass) {
-          return jsxs('div', {
+        var isTelnet = String(editing.protocol || 'ssh').toLowerCase() === 'telnet'
+        var errorNode = function (key) {
+          return bookmarkErrors[key] ? jsx('span', {
+            id: 'wb-bookmark-error-' + key,
+            role: 'alert',
+            'data-bookmark-error': key,
+            className: 'wb-form-section-note',
+            children: bookmarkErrors[key],
+          }) : null
+        }
+        var field = function (label, key, placeholder, extraClass, inputType) {
+          return jsxs('label', {
             className: 'wb-form-row',
             children: [
               jsx('span', { className: 'wb-form-label', children: label }),
               jsx('input', {
+                type: inputType || 'text',
+                'data-bookmark-field': key,
+                'aria-invalid': bookmarkErrors[key] ? true : undefined,
+                'aria-describedby': bookmarkErrors[key] ? 'wb-bookmark-error-' + key : undefined,
                 className: 'wb-set-input' + (extraClass === undefined ? '' : extraClass),
                 placeholder: placeholder,
                 value: editing[key] ?? '',
-                onChange: function (event) {
-                  setEdit(key, event.target.value)
-                },
+                onChange: function (event) { setEdit(key, event.target.value) },
               }),
+              errorNode(key),
             ],
+          })
+        }
+        var section = function (id, title, children) {
+          return jsxs('section', {
+            className: 'wb-form-section',
+            'data-form-section': id,
+            'aria-label': title,
+            children: [jsx('div', { className: 'wb-form-section-title', children: title }), children],
           })
         }
         var auth = editing.auth ?? 'agent'
@@ -5162,20 +5581,27 @@ window.__ModuleLoader__.load({
           var created = { id: 'bg-' + Date.now().toString(36), name: name }
           return { id: created.id, name: name, created: created }
         }
-        var save = function () {
+        var save = async function () {
           var host = String(editing.host ?? '').trim()
-          if (host === '') return null
+          var errors = bookmarkConnectionErrors(editing)
+          setBookmarkErrors(errors)
+          if (Object.keys(errors).length > 0) return null
           var resolved = resolveGroup(editing.groupName)
           var record = {
             id: editing.id,
             name: String(editing.name ?? '').trim(),
             user: String(editing.user ?? '').trim(),
             host: host,
-            port: Number(editing.port) || 22,
+            port: Number(editing.port),
+             protocol: String(editing.protocol || 'ssh').toLowerCase() === 'telnet' ? 'telnet' : 'ssh',
             groupId: resolved.id,
             auth: auth,
             keyPath: String(editing.keyPath ?? '').trim(),
-            password: String(editing.password ?? ''),
+            profileId: editing.profileId || editing.id,
+            credentialPolicy: editing.credentialPolicy || 'session',
+             loginPrompt: String(editing.loginPrompt ?? '').trim(),
+             passwordPrompt: String(editing.passwordPrompt ?? '').trim(),
+             txLineEnding: String(editing.txLineEnding || 'crlf').toLowerCase(),
             remoteDir: String(editing.remoteDir ?? '').trim(),
             script: String(editing.script ?? '').trim(),
             setEnv: String(editing.setEnv ?? '').trim(),
@@ -5202,8 +5628,56 @@ window.__ModuleLoader__.load({
           if (resolved.created !== null && resolved.created !== undefined) {
             patch.bookmarkGroups = groups.concat([resolved.created])
           }
-          apply(patch)
-          return record
+          try {
+            var client = credentialClient()
+            var secret = String(editing.password ?? '')
+            var credentialService = !!(client && typeof client.saveConnectionCredential === 'function')
+            if (!credentialService) {
+              /* dsh 0.2.2-rc.5 移除了宿主凭据托管。按用户要求恢复 v1 行为：
+                 密码随书签保存在浏览器本地（只存本机浏览器，不上传），
+                 连接时由 sshCommand 的 askpass 引导自动注入。 */
+              delete record.credentialRef
+              delete record.revision
+              delete record.credentialRevision
+              if (secret !== '') {
+                record.password = secret
+                record.credentialPolicy = 'remember'
+                setNotice('已保存书签并记住密码（明文存于浏览器本地）')
+              } else {
+                record.credentialPolicy = 'session'
+              }
+            } else if (secret !== '' || editing.credentialRef) {
+              if (!client || typeof client.saveConnectionCredential !== 'function') throw new Error('credential unavailable')
+              var saved
+              if (secret !== '') {
+                saved = await client.saveConnectionCredential(selectedTerminalSession(), {
+                  profileId: record.profileId, policy: record.credentialPolicy,
+                  password: secret, revision: editing.revision || editing.credentialRevision,
+                })
+              } else {
+                if (typeof client.describeConnectionCredential !== 'function') throw new Error('credential unavailable')
+                saved = await client.describeConnectionCredential(selectedTerminalSession(), record.profileId)
+                var revision = saved && (saved.revision || saved.credentialRevision)
+                if (!saved || saved.configured !== true || (editing.revision || editing.credentialRevision) !== revision) throw new Error('credential changed')
+                if (saved.policy !== record.credentialPolicy) {
+                  setBookmarkErrors({ password: '修改凭据保存策略需要重新输入密码' })
+                  return null
+                }
+              }
+              record.credentialRef = saved.credentialRef
+              if (!saved || typeof saved.credentialRef !== 'string' || !Number.isInteger(saved.revision || saved.credentialRevision)) throw new Error('invalid credential result')
+              record.revision = saved.revision || saved.credentialRevision
+              record.credentialRevision = record.revision
+              record.credentialPolicy = saved.policy || record.credentialPolicy
+              setEditing(function (current) { return Object.assign({}, current, { credentialRef: record.credentialRef, revision: record.revision, credentialRevision: record.revision, credentialPolicy: record.credentialPolicy }) })
+            }
+            /* 主机成功后才提交公开设置；任一失败都保留编辑草稿供重试。 */
+            apply(patch)
+            return record
+          } catch (error) {
+            setNotice('保存失败，草稿已保留。请检查凭据服务和本地存储后重试')
+            return null
+          }
         }
         var authChoice = function (value, text) {
           return jsx('button', {
@@ -5219,161 +5693,244 @@ window.__ModuleLoader__.load({
         return jsxs('div', {
           className: 'wb-form',
           'data-bookmark-form': '1',
+           'data-protocol': isTelnet ? 'telnet' : 'ssh',
           children: [
-            field('标题', 'name', '可留空，默认显示主机'),
-            jsxs('div', {
-              className: 'wb-form-row',
-              children: [
-                jsx('span', { className: 'wb-form-label', children: '书签分类' }),
-                jsx('input', {
-                  className: 'wb-set-input',
-                  list: 'tp-bookmark-groups',
-                  placeholder: '选已有分组，或输入新名称直接新建',
-                  value: editing.groupName ?? '',
-                  onChange: function (event) {
-                    setEdit('groupName', event.target.value)
-                  },
-                }),
-                jsx('datalist', {
-                  id: 'tp-bookmark-groups',
-                  children: groups.map(function (item) {
-                    return jsx('option', { value: item.name }, item.id)
+            section('basic', '基础连接', [
+              field('名称', 'name', '可留空，默认显示主机'),
+              jsxs('div', {
+                className: 'wb-form-row',
+                children: [
+                  jsx('span', { className: 'wb-form-label', children: '书签分类' }),
+                  jsx('input', {
+                    className: 'wb-set-input',
+                    list: 'tp-bookmark-groups',
+                    'data-bookmark-field': 'groupName',
+                    'aria-label': '书签分类',
+                    placeholder: '选已有分组，或输入新名称直接新建',
+                    value: editing.groupName ?? '',
+                    onChange: function (event) {
+                      setEdit('groupName', event.target.value)
+                    },
                   }),
-                }),
-              ],
-            }),
-            field('主机地址', 'host', 'hostname 或 IP'),
-            field('相机前缀', 'cameraPrefix', '留空按主机前三段，如 192.168.10.'),
-            field('端口', 'port', '22', ' wb-set-port-inline'),
-            field('用户名', 'user', 'root'),
-            jsxs('div', {
-              className: 'wb-form-row',
-              children: [
-                jsx('span', { className: 'wb-form-label', children: '认证方式' }),
-                jsxs('div', {
-                  className: 'wb-form-auth',
-                  children: [authChoice('agent', 'SSH Agent'), authChoice('key', '私钥证书'), authChoice('password', '密码')],
-                }),
-              ],
-            }),
-            auth === 'key' ? field('私钥路径', 'keyPath', '~/.ssh/id_rsa') : null,
-            auth === 'password'
-              ? field('密码', 'password', '明文存在浏览器本地；连接走 SSH_ASKPASS 兜底，无需安装 sshpass')
-              : null,
-            field('描述', 'description', '备注'),
-            field('远程起始目录', 'remoteDir', '/home/user'),
-            field('本地起始目录', 'localDir', '/home/user/project'),
-            /* 跳板：用 datalist 而不是 select——既能选已有书签，也能直接敲地址。
-               为什么只让选**别的**书签：引用自己会造成环，链一出环，
-               解析时就得报错，不如在源头就不给选。 */
-            jsxs('div', {
-              className: 'wb-form-row',
-              children: [
-                jsx('span', { className: 'wb-form-label', children: '跳板机' }),
-                jsx('input', {
-                  className: 'wb-set-input',
-                  list: 'tp-jump-hosts',
-                  placeholder: '留空直连；可填书签名或 user@host:port',
-                  value: editing.jumpHost ?? '',
-                  onChange: function (event) {
-                    setEdit('jumpHost', event.target.value)
-                  },
-                }),
-                jsx('datalist', {
-                  id: 'tp-jump-hosts',
-                  children: marks
-                    .filter(function (item) {
-                      return item.id !== editing.id && typeof item.host === 'string' && item.host !== ''
-                    })
-                    .map(function (item) {
-                      return jsx('option', { value: item.name || item.host }, item.host)
+                  jsx('datalist', {
+                    id: 'tp-bookmark-groups',
+                    children: groups.map(function (item) {
+                      return jsx('option', { value: item.name }, item.id)
                     }),
-                }),
-              ],
-            }),
-            /* 端口转发：一行一条，三种类型。默认 L（最常用：连内网服务）。 */
-            jsxs('div', {
-              className: 'wb-form-row wb-form-row-block',
-              children: [
-                jsx('span', { className: 'wb-form-label', children: '端口转发' }),
-                jsxs('div', {
-                  className: 'wb-fwd-list',
-                  children: [
-                    (Array.isArray(editing.forwards) ? editing.forwards : []).map(function (item, index) {
-                      var setFwd = function (key, value) {
-                        var next = (editing.forwards || []).slice()
-                        next[index] = Object.assign({}, next[index], { [key]: value })
-                        setEdit('forwards', next)
-                      }
-                      var type = String(item.type || 'L').toUpperCase()
-                      return jsxs(
-                        'div',
-                        {
-                          className: 'wb-fwd-item',
-                          children: [
-                            jsx('select', {
-                              className: 'wb-fwd-type',
-                              value: type,
-                              onChange: function (event) {
-                                setFwd('type', event.target.value)
-                              },
-                              children: [
-                                jsx('option', { value: 'L' }, '-L 本地'),
-                                jsx('option', { value: 'R' }, '-R 远端'),
-                                jsx('option', { value: 'D' }, '-D 代理'),
-                              ],
-                            }),
-                            jsx('input', {
-                              className: 'wb-set-input',
-                              placeholder: '本地 127.0.0.1:8080',
-                              value: item.bind ?? '',
-                              onChange: function (event) {
-                                setFwd('bind', event.target.value)
-                              },
-                            }),
-                            type === 'D'
-                              ? jsx('span', { className: 'wb-fwd-note', children: 'SOCKS5' })
-                              : jsx('input', {
-                                  className: 'wb-set-input',
-                                  placeholder: '目标 db.internal:5432',
-                                  value: item.dest ?? '',
-                                  onChange: function (event) {
-                                    setFwd('dest', event.target.value)
-                                  },
-                                }),
-                            jsx('button', {
-                              type: 'button',
-                              className: 'wb-fwd-del',
-                              title: '删除这条转发',
-                              onClick: function () {
-                                var next = (editing.forwards || []).slice()
-                                next.splice(index, 1)
-                                setEdit('forwards', next)
-                              },
-                              children: '×',
-                            }),
-                          ],
+                  }),
+                ],
+              }),
+              jsxs('div', {
+                className: 'wb-form-row',
+                children: [
+                  jsx('span', { className: 'wb-form-label', children: '协议' }),
+                  jsxs('select', {
+                    className: 'wb-set-input',
+                    'data-bookmark-field': 'protocol',
+                    'aria-label': '协议',
+                    value: isTelnet ? 'telnet' : 'ssh',
+                    onChange: function (event) {
+                      var protocol = event.target.value
+                      setEditing(function (current) {
+                        var previousDefault = String(bookmarkDefaultPort(current))
+                        var port = String(current.port ?? '').trim()
+                        return Object.assign({}, current, {
+                         protocol: protocol,
+                          port: !customPort && port === previousDefault ? (protocol === 'telnet' ? '23' : '22') : current.port,
+                        })
+                      })
+                      setPasswordVisible(false)
+                      setBookmarkErrors({})
+                    },
+                    children: [
+                      jsx('option', { value: 'ssh', children: 'SSH' }),
+                      jsx('option', { value: 'telnet', children: 'Telnet（交换机）' }),
+                    ],
+                  }),
+                ],
+              }),
+              field('主机地址', 'host', 'hostname 或 IP'),
+              field('端口', 'port', isTelnet ? '23' : '22', ' wb-set-port-inline'),
+              field('用户名', 'user', 'root'),
+            ]),
+            section('auth', '认证', [
+              !isTelnet ? jsxs('div', {
+                className: 'wb-form-row',
+                children: [
+                  jsx('span', { className: 'wb-form-label', children: '认证方式' }),
+                  jsxs('div', {
+                    className: 'wb-form-auth',
+                    children: [authChoice('agent', 'SSH Agent'), authChoice('key', '私钥证书'), authChoice('password', '密码')],
+                  }),
+                ],
+              }) : null,
+              !isTelnet && auth === 'key' ? field('私钥路径', 'keyPath', '~/.ssh/id_rsa') : null,
+              (isTelnet || auth === 'password') ? jsxs('div', {
+                children: [
+                  field('密码', 'password', '连接密码', undefined, passwordVisible ? 'text' : 'password'),
+                  jsx('label', { children: [jsx('input', {
+                    type: 'checkbox', 'data-credential-remember': '1',
+                    checked: editing.credentialPolicy === 'remember',
+                    onChange: function (event) { setEdit('credentialPolicy', event.target.checked ? 'remember' : 'session') },
+                  }), credentialServiceAvailable() ? '记住密码：以 0600 权限明文保存在宿主文件中；不勾选仅当前会话使用' : '记住密码：明文保存在浏览器本地（当前版本无宿主托管，不上传）'] }),
+                  jsx('button', {
+                    type: 'button',
+                    className: 'wb-set-btn-ghost',
+                    'data-password-toggle': '1',
+                    'aria-pressed': passwordVisible,
+                    onClick: function () { setPasswordVisible(function (value) { return !value }) },
+                    children: passwordVisible ? '隐藏密码' : '显示密码',
+                  }),
+                  jsx('div', { className: 'wb-form-hint', children: '密码随书签保存在浏览器本地，仅建议在可信设备使用。' }),
+                ],
+              }) : null,
+              isTelnet ? jsx('div', { className: 'wb-form-section-note', children: 'Telnet 明文传输用户名和密码，仅建议在受控网络使用。' }) : null,
+            ]),
+            isTelnet ? section('telnet', 'Telnet 配置', [
+              field('登录提示符', 'loginPrompt', '默认 login: 或 Username:（可留空）'),
+              field('密码提示符', 'passwordPrompt', '默认 Password:（可留空）'),
+              jsxs('label', {
+                className: 'wb-form-row',
+                children: [
+                  jsx('span', { className: 'wb-form-label', children: '发送换行' }),
+                  jsx('select', {
+                    className: 'wb-set-input',
+                    'data-bookmark-field': 'txLineEnding',
+                    'aria-invalid': bookmarkErrors.txLineEnding ? true : undefined,
+                    'aria-describedby': bookmarkErrors.txLineEnding ? 'wb-bookmark-error-txLineEnding' : undefined,
+                    value: String(editing.txLineEnding || 'crlf').toLowerCase(),
+                    onChange: function (event) { setEdit('txLineEnding', event.target.value) },
+                    children: ['crlf', 'cr', 'lf'].map(function (value) {
+                      return jsx('option', { value: value, children: value.toUpperCase() }, value)
+                    }),
+                  }),
+                  errorNode('txLineEnding'),
+                ],
+              }),
+              jsx('div', { className: 'wb-form-hint', children: '编码：UTF-8（当前默认）' }),
+              jsx('div', { className: 'wb-form-section-note', children: 'Telnet 不支持 SFTP、跳板、SSH 转发和远程目录语义。' }),
+            ]) : null,
+            !isTelnet ? section('ssh-advanced', 'SSH 高级', [
+              field('远程起始目录', 'remoteDir', '/home/user'),
+              field('本地起始目录', 'localDir', '/home/user/project'),
+              /* 跳板：用 datalist 而不是 select——既能选已有书签，也能直接敲地址。
+                 为什么只让选**别的**书签：引用自己会造成环，链一出环，
+                 解析时就得报错，不如在源头就不给选。 */
+              jsxs('div', {
+                className: 'wb-form-row',
+                children: [
+                  jsx('span', { className: 'wb-form-label', children: '跳板机' }),
+                  jsx('input', {
+                    className: 'wb-set-input',
+                    list: 'tp-jump-hosts',
+                    'data-bookmark-field': 'jumpHost',
+                    'aria-label': '跳板机',
+                    placeholder: '留空直连；可填书签名或 user@host:port',
+                    value: editing.jumpHost ?? '',
+                    onChange: function (event) {
+                      setEdit('jumpHost', event.target.value)
+                    },
+                  }),
+                  jsx('datalist', {
+                    id: 'tp-jump-hosts',
+                    children: marks
+                      .filter(function (item) {
+                        return item.id !== editing.id && String(item.protocol || 'ssh').toLowerCase() !== 'telnet' && typeof item.host === 'string' && item.host !== ''
+                      })
+                      .map(function (item) {
+                        return jsx('option', { value: item.name || item.host }, item.host)
+                      }),
+                  }),
+                ],
+              }),
+              /* 端口转发：一行一条，三种类型。默认 L（最常用：连内网服务）。 */
+              jsxs('div', {
+                className: 'wb-form-row wb-form-row-block',
+                children: [
+                  jsx('span', { className: 'wb-form-label', children: '端口转发' }),
+                  jsxs('div', {
+                    className: 'wb-fwd-list',
+                    children: [
+                      (Array.isArray(editing.forwards) ? editing.forwards : []).map(function (item, index) {
+                        var setFwd = function (key, value) {
+                          var next = (editing.forwards || []).slice()
+                          next[index] = Object.assign({}, next[index], { [key]: value })
+                          setEdit('forwards', next)
+                        }
+                        var type = String(item.type || 'L').toUpperCase()
+                        return jsxs(
+                          'div',
+                          {
+                            className: 'wb-fwd-item',
+                            children: [
+                              jsx('select', {
+                                className: 'wb-fwd-type',
+                                value: type,
+                                onChange: function (event) {
+                                  setFwd('type', event.target.value)
+                                },
+                                children: [
+                                  jsx('option', { value: 'L' }, '-L 本地'),
+                                  jsx('option', { value: 'R' }, '-R 远端'),
+                                  jsx('option', { value: 'D' }, '-D 代理'),
+                                ],
+                              }),
+                              jsx('input', {
+                                className: 'wb-set-input',
+                                placeholder: '本地 127.0.0.1:8080',
+                                value: item.bind ?? '',
+                                onChange: function (event) {
+                                  setFwd('bind', event.target.value)
+                                },
+                              }),
+                              type === 'D'
+                                ? jsx('span', { className: 'wb-fwd-note', children: 'SOCKS5' })
+                                : jsx('input', {
+                                    className: 'wb-set-input',
+                                    placeholder: '目标 db.internal:5432',
+                                    value: item.dest ?? '',
+                                    onChange: function (event) {
+                                      setFwd('dest', event.target.value)
+                                    },
+                                  }),
+                              jsx('button', {
+                                type: 'button',
+                                className: 'wb-fwd-del',
+                                title: '删除这条转发',
+                                onClick: function () {
+                                  var next = (editing.forwards || []).slice()
+                                  next.splice(index, 1)
+                                  setEdit('forwards', next)
+                                },
+                                children: '×',
+                              }),
+                            ],
+                          },
+                          'fwd-' + index,
+                        )
+                      }),
+                      jsx('button', {
+                        type: 'button',
+                        className: 'wb-set-add-btn wb-fwd-add',
+                        onClick: function () {
+                          var next = (editing.forwards || []).slice()
+                          next.push({ type: 'L', bind: '', dest: '' })
+                          setEdit('forwards', next)
                         },
-                        'fwd-' + index,
-                      )
-                    }),
-                    jsx('button', {
-                      type: 'button',
-                      className: 'wb-set-add-btn wb-fwd-add',
-                      onClick: function () {
-                        var next = (editing.forwards || []).slice()
-                        next.push({ type: 'L', bind: '', dest: '' })
-                        setEdit('forwards', next)
-                      },
-                      children: '+ 添加转发',
-                    }),
-                  ],
-                }),
-              ],
-            }),
-            field('运行脚本', 'script', '连接成功后执行，如 cd app && ls'),
-            field('环境变量 SetEnv', 'setEnv', 'SEC=xxx DEC=xxx'),
-            field('编码 LANG', 'lang', 'en_US.UTF-8'),
+                        children: '+ 添加转发',
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+              field('运行脚本', 'script', '连接成功后执行，如 cd app && ls'),
+              field('环境变量 SetEnv', 'setEnv', 'SEC=xxx DEC=xxx'),
+              field('编码 LANG', 'lang', 'en_US.UTF-8'),
+            ]) : null,
+            section('metadata', '备注与相机', [
+              field('描述', 'description', '备注'),
+              field('相机前缀', 'cameraPrefix', '留空按主机前三段，如 192.168.10.'),
+            ]),
             jsxs('div', {
               className: 'wb-form-actions',
               children: [
@@ -5381,34 +5938,30 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'wb-set-add-btn',
                   'data-form-save': '1',
-                  onClick: function () {
-                    if (save() === null) return
-                    setEditing(null)
+                  onClick: async function () {
+                    if (await save() === null) return
+                    editBookmark(null)
                   },
-                  children: '保存',
+                  children: editing.password && !editing.credentialRef && credentialServiceAvailable() ? '迁移凭据并保存' : '保存',
                 }),
                 jsx('button', {
                   type: 'button',
                   className: 'wb-set-add-btn',
                   'data-form-connect': '1',
-                  onClick: function () {
-                    var record = save()
+                  onClick: async function () {
+                    var record = await save()
                     if (record === null) return
-                    setEditing(null)
-                    document.dispatchEvent(
-                      new CustomEvent('dsh-terminal-workbench:open-ssh', {
-                        detail: { command: sshCommand(record), name: record.name || '' },
-                      }),
-                    )
+                    editBookmark(null)
+                    connectSettingsBookmark(record)
                   },
                   children: '保存并连接',
                 }),
                 jsx('button', {
                   type: 'button',
                   className: 'wb-set-btn-ghost',
-                  onClick: function () {
-                    if (save() === null) return
-                    setEditing(blankBookmark())
+                  onClick: async function () {
+                    if (await save() === null) return
+                    editBookmark(blankBookmark())
                   },
                   children: '保存并新建',
                 }),
@@ -5416,7 +5969,7 @@ window.__ModuleLoader__.load({
                   type: 'button',
                   className: 'wb-set-btn-ghost',
                   onClick: function () {
-                    setEditing(null)
+                    editBookmark(null)
                   },
                   children: '取消',
                 }),
@@ -5503,6 +6056,14 @@ window.__ModuleLoader__.load({
           ],
         })
       }
+
+      var migrationFeedback = migrationNotice ? jsx('div', {
+        className: 'wb-set-hint',
+        'data-migration-notice': '1',
+        role: 'status',
+        'aria-live': 'polite',
+        children: migrationNotice,
+      }) : null
 
       return jsx('div', {
         className: 'wb-set-body',
@@ -5907,7 +6468,7 @@ window.__ModuleLoader__.load({
                 }),
               }),
               ]),
-              SetSection('bookmarks', 'SSH 书签', marks.length + ' 条', [
+              SetSection('bookmarks', '连接书签', marks.length + ' 条', [
               jsx('label', {
                 className: 'wb-set-add-btn',
                 children: [
@@ -5967,11 +6528,31 @@ window.__ModuleLoader__.load({
                                                   jsx('button', {
                                                     type: 'button',
                                                     className: 'wb-set-edit',
+                                                    'data-bookmark-connect': mark.id,
+                                                    onClick: function () {
+                                                      var draft = Object.assign({}, mark, {
+                                                        port: mark.port ?? bookmarkDefaultPort(mark),
+                                                      })
+                                                      var errors = bookmarkConnectionErrors(draft)
+                                                      if (Object.keys(errors).length > 0) {
+                                                        editBookmark(Object.assign({}, blankBookmark(), draft, {
+                                                          groupName: group.name,
+                                                        }))
+                                                        setBookmarkErrors(errors)
+                                                        return
+                                                      }
+                                                      connectSettingsBookmark(draft)
+                                                    },
+                                                    children: '连接',
+                                                  }),
+                                                  jsx('button', {
+                                                    type: 'button',
+                                                    className: 'wb-set-edit',
                                                     'aria-label': '编辑书签',
                                                     onClick: function () {
-                                                      setEditing(
+                                                      editBookmark(
                                                         Object.assign({}, blankBookmark(), mark, {
-                                                          port: String(mark.port ?? 22),
+                                                          port: String(mark.port ?? bookmarkDefaultPort(mark)),
                                                           groupName: (function () {
                                                             var hit = groups.filter(function (item) {
                                                               return item.id === groupIdOf(mark)
@@ -5987,12 +6568,20 @@ window.__ModuleLoader__.load({
                                                     type: 'button',
                                                     className: 'wb-set-del',
                                                     'aria-label': '删除书签',
-                                                    onClick: function () {
-                                                      apply({
-                                                        bookmarks: marks.filter(function (item) {
-                                                          return item.id !== mark.id
-                                                        }),
-                                                      })
+                                                    onClick: async function () {
+                                                      try {
+                                                        var client = credentialClient()
+                                                        /* 0.2.2 没有宿主凭据托管：旧书签残留的 credentialRef
+                                                           无需清理，直接删书签即可。 */
+                                                        if (mark.credentialRef && credentialServiceAvailable()) {
+                                                          if (!client || typeof client.clearConnectionCredential !== 'function') throw new Error('unavailable')
+                                                          await client.clearConnectionCredential(selectedTerminalSession(), { profileId: mark.profileId || mark.id, revision: mark.revision || mark.credentialRevision })
+                                                        }
+                                                        var current = readSettings()
+                                                        var live = current.bookmarks.find(function (item) { return item.id === mark.id })
+                                                        if (!live || (live.revision || live.credentialRevision) !== (mark.revision || mark.credentialRevision)) throw new Error('changed')
+                                                        apply({ bookmarks: current.bookmarks.filter(function (item) { return item.id !== mark.id }) })
+                                                      } catch (error) { setNotice('删除失败，书签已保留。凭据或书签可能已更新，请刷新后重试') }
                                                     },
                                                     children: '删除',
                                                   }),
@@ -6011,14 +6600,58 @@ window.__ModuleLoader__.load({
                         className: 'wb-set-add-btn',
                         'data-add-bookmark': '1',
                         onClick: function () {
-                          setEditing(blankBookmark())
+                          editBookmark(blankBookmark())
                         },
                         children: '+ 新建书签',
                       }),
                     ],
                   }),
               ]),
-        jsx('div', { className: 'wb-set-foot', children: '书签用系统 ssh 直连：点击后在新标签里执行 ssh 命令。' }),
+        /* 0.2.2 没有宿主凭据托管：迁移到宿主文件必然失败，直接隐藏迁移入口；
+           密码走「随书签存浏览器本地 + askpass 引导」的 v1 路径。 */
+        credentialServiceAvailable() && (settings.pendingCredentialMigration || FILE_CREDENTIAL_DRAFTS.length) ? jsxs('div', {
+          'data-credential-migration': '1', 'aria-busy': migrationBusy, children: [
+            migrationFeedback,
+            jsx('span', { children: '检测到旧凭据，等待明确迁移。文件源保持不变；文件凭据数：' + (FILE_CREDENTIAL_DRAFTS.length || 0) }),
+            jsx('button', { type: 'button', 'data-migration-preview': '1', disabled: migrationBusy, children: '预览迁移', onClick: function () {
+              if (migrationInFlight.current) return
+              try {
+                if (typeof __twbCredentialMigration === 'undefined') throw new Error('unavailable')
+                var preview = __twbCredentialMigration.previewCredentialMigration({ storage: window.localStorage, sourceKeys: { settings: LEGACY_SETTINGS_KEY, sessions: SSH_SESSION_STORE_KEY, bookmarks: SSH_BOOKMARK_STORE_KEY, recent: RECENT_KEY } })
+                migrationPreview.current = { plan: preview, fileMode: false }
+                setMigrationNotice('待迁移凭据：' + Number(preview.counts && preview.counts.passwords || 0) + '；确认后保存到宿主')
+              } catch (error) { setMigrationNotice('迁移预览失败，请检查存储后重试') }
+            } }),
+            jsx('button', { type: 'button', 'data-migration-confirm': '1', disabled: migrationBusy, children: migrationBusy ? '正在处理…' : '确认迁移到0600明文宿主文件', onClick: function () { return runCredentialMigration() } }),
+            FILE_CREDENTIAL_DRAFTS.length ? jsxs('div', { 'data-file-credential-import': '1', children: [
+              jsx('button', { type: 'button', 'data-file-migration-preview': '1', disabled: migrationBusy, children: '预览文件书签凭据导入', onClick: function () {
+                if (migrationInFlight.current) return
+                try {
+                  if (typeof __twbCredentialMigration === 'undefined') throw new Error('unavailable')
+                  var preview = __twbCredentialMigration.previewCredentialMigration(migrationOptions(true))
+                  migrationPreview.current = { plan: preview, fileMode: true, generation: FILE_CREDENTIAL_GENERATION }
+                  setMigrationNotice('文件待导入凭据：' + FILE_CREDENTIAL_DRAFTS.length + '；书签ID：' + preview.ids.join('、') + '；协议：' + preview.protocol.join('、') + '。确认后保存到0600明文宿主文件；原文件保持不变')
+                } catch (error) { setMigrationNotice('文件导入预览失败，内存草稿和源文件已保留，请重试') }
+              } }),
+              jsx('button', { type: 'button', 'data-file-migration-confirm': '1', disabled: migrationBusy, children: migrationBusy ? '正在处理…' : '迁移文件书签凭据到宿主并导入', onClick: function () {
+                if (!migrationPreview.current || !migrationPreview.current.fileMode) { setMigrationNotice('请先预览文件书签凭据，再确认导入'); return }
+                return runCredentialMigration()
+              } }),
+            ] }) : null,
+
+            migrationRecovery ? jsxs('div', { 'data-migration-recovery': '1', children: [
+              jsx('button', { type: 'button', 'data-migration-recovery-preview': '1', disabled: migrationBusy, children: '读取宿主当前凭据状态', onClick: previewCredentialRecovery }),
+              migrationRecovery.profiles ? jsxs('div', { children: [
+                migrationRecovery.profiles.map(function (item) { return jsx('div', { 'data-recovery-profile': item.profileId, children: item.profileId + '；已配置：' + (item.configured ? '是' : '否') + '；引用：' + item.credentialRef + '；版本：' + item.revision }, item.profileId) }),
+                jsx('button', { type: 'button', 'data-migration-recovery-confirm': '1', disabled: migrationBusy, children: '使用旧密码替换宿主记录并继续', onClick: function () {
+                  var plan = migrationRecovery.profiles.map(function (item) { return { profileId: item.profileId, credentialRef: item.credentialRef, revision: item.revision } })
+                  return runCredentialMigration(plan)
+                } }),
+              ] }) : null,
+            ] }) : null,
+          ],
+        }) : migrationFeedback,
+        jsx('div', { className: 'wb-set-foot', children: 'SSH 书签使用系统 ssh；Telnet 书签创建独立终端连接，不支持 SFTP。' }),
         ],
       })
     }
@@ -6118,7 +6751,38 @@ window.__ModuleLoader__.load({
       }
     }
 
+    function safeManualCommand(command) {
+      if (typeof command !== 'string' || /askpass|sshpass|base64|SSH_PW|SSH_ASKPASS|ProxyCommand|LocalCommand|RemoteCommand|KnownHostsCommand/i.test(command)) return false
+      if (/[\r\n;|&<>`$\\]/.test(command) || /(?:^|\s)(?:password|passwd|token|secret)\s*=/i.test(command)) return false
+      var secrets = []
+      try {
+        ;[LEGACY_SETTINGS_KEY, SETTINGS_KEY].forEach(function (key) {
+          var source = JSON.parse(window.localStorage.getItem(key) || '{}')
+          ;(source.bookmarks || []).forEach(function (mark) { if (typeof mark.password === 'string' && mark.password !== '') secrets.push(mark.password) })
+        })
+      } catch (error) { return false }
+      if (secrets.some(function (secret) { return command.includes(secret) })) return false
+      var tokens = command.trim().split(/\s+/)
+      if (tokens.shift() !== 'ssh') return false
+      var host = false
+      var takesValue = 'bcDEeFIiJLlmOopQRSWw'
+      for (var index = 0; index < tokens.length; index += 1) {
+        var token = tokens[index]
+        if (!/^[a-zA-Z0-9_@.\-:/ =~,+\[\]%]+$/.test(token)) return false
+        if (token[0] === '-' && !host) {
+          if (token.length >= 2 && takesValue.includes(token[1])) {
+            if (token.length === 2) { index += 1; if (!tokens[index] || !/^[a-zA-Z0-9_@.\-:/ =~,+\[\]%]+$/.test(tokens[index])) return false }
+          } else if (!/^-[1246AaBCfGgKkMNnqsTtVvXxYy]+$/.test(token)) return false
+        } else {
+          if (host || token[0] === '-') return false
+          host = true
+        }
+      }
+      return host
+    }
+
     function rememberRecent(command, label) {
+      if (!safeManualCommand(command)) return readRecent()
       var entry = normalizeRecent({ command: command, label: label })
       if (entry === undefined) return readRecent()
       var list = [entry]
@@ -6220,8 +6884,19 @@ window.__ModuleLoader__.load({
         }
       }, [props.loadShells])
 
+      var connectionErrorState = react.useState('')
+      var connectionError = connectionErrorState[0]
+      var setConnectionError = connectionErrorState[1]
+      var telnetLaunch = useConnectionLaunch(props.sessionId, function () { return selectedTerminalSession() === props.sessionId ? props.sessionId : undefined }, props.prepareTelnet, props.revokeTelnet, function (params) {
+        return tab.actions.openTab('terminal', { replaceTab: true, params: params })
+      }, setConnectionError)
       var open = function (shellPath, initialInput, recentLabel) {
-        if (shellPath !== undefined) props.selectShell(shellPath)
+        telnetLaunch.cancel()
+        if (__twbConnectionPolicy.isTelnetDescriptor(shellPath)) { setConnectionError('旧Telnet连接已失效，请从书签重新连接'); return }
+        var errors = __twbConnectionPolicy.shellRequestErrors(shellPath)
+        if (Object.keys(errors).length > 0) { setConnectionError(connectionNotice(errors)); return }
+        setConnectionError('')
+        if (__twbConnectionPolicy.shouldSelectShell(shellPath)) props.selectShell(shellPath)
         var params = {}
         if (shellPath !== undefined) params.shellPath = shellPath
         if (typeof initialInput === 'string' && initialInput !== '') {
@@ -6302,6 +6977,7 @@ window.__ModuleLoader__.load({
                       )
                     }),
             }),
+            connectionError ? jsx('div', { role: 'alert', children: connectionError }) : null,
             jsx('div', { className: 'tp-card-section', children: t('bookmarks') }),
             jsx('div', {
               'data-settings-revision': settingsRevision,
@@ -6309,7 +6985,10 @@ window.__ModuleLoader__.load({
                 collapsedGroups: collapsedGroups,
                 emptyText: t('bookmarksEmpty'),
                 onOpen: function (mark) {
-                  open(undefined, sshCommand(mark), mark.name || bookmarkTarget(mark))
+                  telnetLaunch.cancel()
+                  var request = prepareBookmarkConnection(mark)
+                  if (!request.ok) { setConnectionError(connectionNotice(request.errors)); return }
+                  telnetLaunch.start(request)
                 },
               }),
             }),
@@ -6718,13 +7397,13 @@ window.__ModuleLoader__.load({
         var existing = SSH_SESSIONS[tabId]
         if (existing !== undefined) return existing
         var command = typeof props.initialInput === 'string' ? props.initialInput : ''
-        var bookmark = sshBookmarkByInput(command)
+        var bookmark = props.profileId ? readSettings().bookmarks.find(function (item) { return (item.profileId || item.id) === props.profileId }) : sshBookmarkByInput(command)
         /* 刷新页面后 initialInput 已标记投递、不会重发（props.initialInput 为空），
            但标签参数里还留着原命令；从持久化的命令表里把书签找回来，胶囊与
            重连按钮才能继续存在。此时无法确知 ssh 是否还活着，先按"已连接"
            恢复——用户一敲回车，远端/本地 OSC7 会立刻把真实状态纠正过来。 */
         var restored = false
-        if (bookmark === undefined && typeof props.restoredInput === 'string' && props.restoredInput !== '') {
+        if (!props.profileId && bookmark === undefined && typeof props.restoredInput === 'string' && props.restoredInput !== '') {
           bookmark = sshBookmarkByInput(props.restoredInput)
           restored = bookmark !== undefined
         }
@@ -6764,7 +7443,7 @@ window.__ModuleLoader__.load({
            收到 OSC7（远端提示符的 $PWD）才升级成 connected——
            否则 ssh 起不来时也会亮绿，等于骗人。 */
         var session = {
-          bookmark: bookmark,
+          bookmark: publicBookmark(bookmark),
           state: restored ? restoredState : 'connecting',
           rc: undefined,
           cwd: restoredCwd,
@@ -6870,7 +7549,7 @@ window.__ModuleLoader__.load({
       )
 
       /** 立即重连：把重建的 ssh 命令写进 PTY（本地 shell 正停在提示符上等输入）。 */
-      var reconnectNow = function (manual) {
+      var reconnectNow = async function (manual) {
         /* 必须改模块里那份**真身**：sshRef.current 是 React 状态快照（sync 时
            Object.assign 出来的副本），在它上面改字段不会回流到 SSH_SESSIONS，
            下次任何 sync 都会用旧值把它盖回去——表现就是点了重连、命令发了、
@@ -6878,11 +7557,37 @@ window.__ModuleLoader__.load({
         var session = tabId !== undefined ? SSH_SESSIONS[tabId] : undefined
         if (session === undefined) session = sshRef.current
         if (session === undefined || session.state !== 'disconnected') return
+        /* 只有存在 Host 托管安全能力的宿主才走安全重连；dsh 0.2.2-rc.5 已移除
+           prepareSsh，这里落到下面的命令路径（自动重试同样适用）。bookmark.id
+           只是书签标识，不代表托管凭据，不能据此拦掉命令路径。 */
+        var webTerminalsForReconnect = credentialClient()
+        var secureReconnect =
+          typeof props.reconnectProfile === 'function' &&
+          webTerminalsForReconnect !== undefined &&
+          typeof webTerminalsForReconnect.prepareSsh === 'function' &&
+          !!(session.bookmark.profileId || session.bookmark.credentialRef)
+        if (secureReconnect) {
+          if (manual !== true) return
+          try {
+            if (typeof props.reconnectProfile !== 'function') throw new Error('unavailable')
+            var liveMark = readSettings().bookmarks.find(function (item) { return (item.profileId || item.id) === (session.bookmark.profileId || session.bookmark.id) })
+            if (!liveMark) throw new Error('请先迁移凭据')
+            var mark = Object.assign({}, liveMark, { script: '' })
+            if (session.cwd) mark.remoteDir = session.cwd
+            await props.reconnectProfile(tabId, prepareBookmarkConnection(mark))
+            session.state = 'connecting'
+            session.reconnecting = false
+            window.dispatchEvent(new CustomEvent('dsh-terminal-workbench:ssh-state', { detail: { tabId: tabId } }))
+          } catch (error) { flash('安全重连失败，请检查凭据后重试', 'error') }
+          return
+        }
         var viewFn = typeof props.view === 'function' ? props.view : undefined
         if (viewFn === undefined) return
         var viewObj = viewFn(tabId)
         if (viewObj === undefined || typeof viewObj.write !== 'function') return
+        if (session.manual && manual !== true) return
         var command = sshReconnectCommand(session)
+        if (!command || (session.rawCommand && !safeManualCommand(session.rawCommand))) { flash('请手动重新输入此连接命令', 'error'); return }
         if (window.__TWB_DEBUG_SSH) {
           console.log('[twb-ssh] reconnect tabId=' + tabId + ' manual=' + (manual === true) + ' from=' + session.cwd + ' len=' + command.length)
         }
@@ -7063,18 +7768,7 @@ window.__ModuleLoader__.load({
       }
       /* 把当前书签的连接配置交给宿主登记：密码只在请求体里过一次，
          宿主只放内存，不写盘、不进日志。 */
-      var fsConnection =
-        fsAlias === ''
-          ? null
-          : {
-              alias: fsAlias,
-              host: ssh.bookmark.host,
-              port: ssh.bookmark.port,
-              username: ssh.bookmark.user,
-              auth: ssh.bookmark.auth,
-              password: ssh.bookmark.password,
-              keyPath: ssh.bookmark.keyPath,
-            }
+      var fsConnection = null /* 凭据由可信会话控制器登记，文件面板只按别名访问。 */
       var fsToggle =
         ssh === undefined
           ? null
@@ -7083,7 +7777,19 @@ window.__ModuleLoader__.load({
               className: 'tp-fs-toggle',
               'data-open': fsOpen ? 'true' : 'false',
               title: t('fs.toggle'),
-              onClick: function () { setFsOpen(!fsOpen) },
+              onClick: async function () {
+                 if (fsOpen) { setFsOpen(false); return }
+                 /* dsh 0.2.2+ 移除了宿主连接托管（registerConnectionProfile 等），
+                    SSH 文件面板无法建立 SFTP 通道；给出明确提示而不是误导用户迁移。 */
+                 if (!credentialServiceAvailable()) { window.alert('当前 dsh 版本不支持 SSH 文件面板（宿主连接托管已移除）'); return }
+                 if (!ssh.bookmark.profileId && !ssh.bookmark.credentialRef) { window.alert('请先迁移此书签凭据后打开文件面板'); return }
+                 try {
+                   var client = credentialClient()
+                   if (!client || typeof client.registerConnectionProfile !== 'function') throw new Error('unavailable')
+                   await client.registerConnectionProfile(props.sessionId, { alias: fsAlias, profileId: ssh.bookmark.profileId || ssh.bookmark.id, revision: ssh.bookmark.revision })
+                   setFsOpen(true)
+                 } catch (error) { flash('文件连接失败，请检查凭据或重新迁移书签', 'error') }
+               },
               children: t('fs.toggle'),
             })
 
@@ -8994,6 +9700,9 @@ window.__ModuleLoader__.load({
       var next = Object.assign({}, props, {
         initialInput: initialInput,
         restoredInput: restoredInput,
+        shellPath: typeof props.shellPathOf === 'function' ? props.shellPathOf(tab.id) : undefined,
+        protocol: typeof props.protocolOf === 'function' ? props.protocolOf(tab.id) : undefined,
+        profileId: typeof props.profileIdOf === 'function' ? props.profileIdOf(tab.id) : undefined,
         markInitialInputSent: props.markInitialInputSent,
         terminalTitle: meta?.title ?? bookmarkTitle,
         tabId: tab.id,
@@ -9005,6 +9714,7 @@ window.__ModuleLoader__.load({
     var terminalInject = ['slots', 'locale', 'sidebarRight', 'sidebarRightTabs', 'webTerminals', 'theme', 'shortcuts']
 
     function applyTerminal(ctx) {
+      /* [dsh-adapt] locale */
       var t = ctx.locale.bind(NS)
 
       ctx.effect(() => {
@@ -9020,6 +9730,7 @@ window.__ModuleLoader__.load({
 
       ctx.effect(
         () =>
+          /* [dsh-adapt] locale */
           ctx.locale.register(NS, {
             zh: {
               title: '新建终端',
@@ -9319,6 +10030,7 @@ window.__ModuleLoader__.load({
 
       /* 主题 hook：传给渲染层，主题切换时重取配色。 */
       var theme = {
+        /* [dsh-adapt] theme */
         getSnapshot: () => ctx.theme.getTheme(),
         subscribe: (listener) => ctx.on('theme/change', listener),
       }
@@ -9326,25 +10038,31 @@ window.__ModuleLoader__.load({
       /* 窗口持有：只保留当前会话里仍打开的终端标签，关闭的标签释放进程。 */
       ctx.effect(() => {
         var sync = () => {
+          /* [dsh-adapt] webTerminals */
           ctx.webTerminals.retainTabs(
+            /* [dsh-adapt] sidebarRight */
             ctx.sidebarRight.openTabs.getSnapshot().filter((tab) => tab.kind === KIND),
           )
         }
+        /* [dsh-adapt] sidebarRight */
         var unsubscribe = ctx.sidebarRight.openTabs.subscribe(sync)
         sync()
         return () => {
           unsubscribe()
+          /* [dsh-adapt] webTerminals */
           ctx.webTerminals.retainTabs([])
         }
       }, 'terminal-plus: window-holds')
 
       /* 定位一次终端标签对应的 TerminalView（terminalId 与 shellPath 来自导航参数）。 */
       var target = (sessionId, key) =>
+        /* [dsh-adapt] sidebarRight */
         ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: key }).navigation.getSnapshot().params
       var bookmarkTitleFor = (sessionId, key) => {
         var params = target(sessionId, key)
         var contentId
         try {
+          /* [dsh-adapt] sidebarRight */
           contentId = ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: key }).navigation.getSnapshot().address
         } catch (error) {
           contentId = undefined
@@ -9404,30 +10122,51 @@ window.__ModuleLoader__.load({
          新建标签在首次渲染时可能还没有绑定，终端挂载后的标题刷新会再次解析。 */
       var terminalId = (sessionId, key) => {
         var params = target(sessionId, key)
+        /* [dsh-adapt] webTerminals */
         var views = ctx.webTerminals.views
         var mounted = views !== undefined && typeof views.get === 'function' ? views.get(sessionId)?.get(key) : undefined
         var binding
+        /* [dsh-adapt] webTerminals */
         var bindings = ctx.webTerminals.bindings
         if (bindings !== undefined && typeof bindings.get === 'function') {
+          /* [dsh-adapt] sidebarRight */
           var contentId = ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: key }).navigation.getSnapshot().address
           if (typeof contentId === 'string' && contentId !== '') binding = bindings.get(sessionId, contentId)
+        }
+        /* dsh 0.2.2-rc.5 移除了 views/bindings 两个内部表；绑定身份改问
+           boundTerminal（按 Session + 稳定内容地址查）。查不到时返回
+           undefined，调用方按"尚未绑定"处理。 */
+        /* [dsh-adapt] webTerminals */
+        if (binding === undefined && typeof ctx.webTerminals.boundTerminal === 'function') {
+          try {
+            /* [dsh-adapt] sidebarRight */
+            var boundContentId = ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: key }).navigation.getSnapshot().address
+            /* [dsh-adapt] webTerminals */
+            if (typeof boundContentId === 'string' && boundContentId !== '') binding = ctx.webTerminals.boundTerminal(sessionId, boundContentId)
+          } catch (error) {
+            binding = undefined
+          }
         }
         return resolveTerminalId(params, mounted, binding)
       }
       var view = (sessionId, key) => {
         var params = target(sessionId, key)
+        /* [dsh-adapt] sidebarRight */
         var contentId = ctx.sidebarRight.tabDomain.occurrence(sessionId, { id: key }).navigation.getSnapshot().address
+        /* [dsh-adapt] webTerminals */
         return ctx.webTerminals.view(
           sessionId,
           key,
           contentId,
           restoredTerminalId(sessionId, key),
           params !== undefined && 'shellPath' in params ? params.shellPath : undefined,
+          params && typeof params.connectionRef === 'string' ? params.connectionRef : undefined,
         )
       }
 
       ctx.effect(
         () =>
+          /* [dsh-adapt] sidebarRight */
           ctx.sidebarRightTabs.register({
             id: 'dsh-terminal-plus',
             kind: KIND,
@@ -9448,6 +10187,7 @@ window.__ModuleLoader__.load({
 
       ctx.effect(
         () =>
+          /* [dsh-adapt] sidebarRight */
           ctx.sidebarRight.registerCloseHandler(KIND, (sessionId, tab) => {
             clearInitialInputMarkers(sessionId, tab.id)
             forgetSshSession(tab.id)
@@ -9461,6 +10201,7 @@ window.__ModuleLoader__.load({
       /* 新建终端快捷键（Ctrl+`），与原生一致。 */
       ctx.effect(
         () =>
+          /* [dsh-adapt] shortcuts */
           ctx.shortcuts.register({
             id: 'terminal.new',
             label: () => t('shortcut'),
@@ -9475,6 +10216,7 @@ window.__ModuleLoader__.load({
             regions: ['page', 'editable', 'terminal'],
             modals: [],
             resolve: ({ target: element }) => {
+              /* [dsh-adapt] sidebarRight */
               var found = ctx.sidebarRight.commandTarget(element)
               if (found === undefined) {
                 return { status: 'blocked', reason: t('shortcut.noSession') }
@@ -9482,6 +10224,7 @@ window.__ModuleLoader__.load({
               return {
                 status: 'handled',
                 run: () => {
+                  /* [dsh-adapt] sidebarRight */
                   ctx.sidebarRight.openTabFromTarget(KIND, found)
                 },
               }
@@ -9493,7 +10236,9 @@ window.__ModuleLoader__.load({
       /* 终端主体：懒加载渲染 chunk。 */
       ctx.effect(
         () =>
+          /* [dsh-adapt] slots */
           ctx.slots.inject('sidebar.right.pane.tab', () =>
+            /* [dsh-adapt] slots */
             ctx.slots.register(
               {
                 name: 'sidebar.right.pane.tab',
@@ -9504,6 +10249,31 @@ window.__ModuleLoader__.load({
                   keyedHooks: { terminal: (key) => view(sessionId, key).state },
                   hooks: { theme: theme },
                   bookmarkTitle: (key) => bookmarkTitleFor(sessionId, key),
+                  sessionId,
+                  profileIdOf: (key) => { var params = target(sessionId, key); return params && params.profileId },
+                  reconnectProfile: async (key, request) => {
+                    if (!request.ok) throw new Error('invalid bookmark')
+                    /* [dsh-adapt] webTerminals */
+                    var prepared = await ctx.webTerminals.prepareSsh(sessionId, request.options)
+                    if (!prepared || prepared.protocol !== 'ssh' || !validTelnetRef(prepared.connectionRef) || prepared.expiresAt <= Date.now()) throw new Error('invalid reference')
+                    try {
+                      /* [dsh-adapt] sidebarRight */
+                      await ctx.sidebarRight.openTab(KIND, { params: { connectionRef: prepared.connectionRef, protocol: 'ssh', title: request.name, profileId: request.profileId } })
+                    } catch (error) {
+                      /* [dsh-adapt] webTerminals */
+                      var revoke = ctx.webTerminals.revokeConnection || ctx.webTerminals.revokeTelnet
+                      if (typeof revoke === 'function') await revoke.call(ctx.webTerminals, sessionId, prepared.connectionRef)
+                      throw error
+                    }
+                    /* [dsh-adapt] sidebarRight */
+                    try { ctx.sidebarRight.close(key) }
+                    catch (error) { console.warn('[terminal-workbench] 新重连标签已打开，旧标签关闭失败') }
+                  },
+                  protocolOf: (key) => { var params = target(sessionId, key); return params && params.protocol },
+                  shellPathOf: (key) => {
+                    var params = target(sessionId, key)
+                    return params && typeof params.shellPath === 'string' ? params.shellPath : undefined
+                  },
                   /* 新建标签可携带一条初始命令（如 ssh user@host），由渲染层在首屏后写入。 */
                   initialInput: (key) => {
                     var params = target(sessionId, key)
@@ -9523,9 +10293,11 @@ window.__ModuleLoader__.load({
                   /* 恢复失败的旧标签由渲染层主动关掉，避免空壳堆积；
                      关掉后腾出的名额由 openTab 重新开一个真终端。 */
                   closeTab: (key) => {
+                    /* [dsh-adapt] sidebarRight */
                     ctx.sidebarRight.close(key)
                   },
                   openTab: () => {
+                    /* [dsh-adapt] sidebarRight */
                     ctx.sidebarRight.openTab(KIND)
                   },
                 }),
@@ -9539,7 +10311,9 @@ window.__ModuleLoader__.load({
       /* 标签标题。 */
       ctx.effect(
         () =>
+          /* [dsh-adapt] slots */
           ctx.slots.inject('sidebar.right.pane.tab.title', () =>
+            /* [dsh-adapt] slots */
             ctx.slots.register(
               {
                 name: 'sidebar.right.pane.tab.title',
@@ -9550,6 +10324,7 @@ window.__ModuleLoader__.load({
                   terminalId: (key) => terminalId(sessionId, key),
                   view: (key) => view(sessionId, key),
                   keyedHooks: { terminal: (key) => view(sessionId, key).state },
+                  /* [dsh-adapt] sidebarRight */
                   hooks: { tabs: ctx.sidebarRight.openTabs },
                   bookmarkTitle: (key) => bookmarkTitleFor(sessionId, key),
                 }),
@@ -9563,6 +10338,7 @@ window.__ModuleLoader__.load({
       /* 网页标签类型：和终端共用右栏 dock，加号菜单里可直接新建。 */
       ctx.effect(
         () =>
+          /* [dsh-adapt] sidebarRight */
           ctx.sidebarRightTabs.register({
             id: WEB_TYPE_ID,
             kind: WEB_KIND,
@@ -9583,6 +10359,7 @@ window.__ModuleLoader__.load({
 
       ctx.effect(
         () =>
+          /* [dsh-adapt] sidebarRight */
           ctx.sidebarRight.registerCloseHandler(WEB_KIND, (sessionId, tab) => {
             forgetWebUrl(sessionId, tab.id)
           }),
@@ -9591,7 +10368,9 @@ window.__ModuleLoader__.load({
 
       ctx.effect(
         () =>
+          /* [dsh-adapt] slots */
           ctx.slots.inject('sidebar.right.pane.tab', () =>
+            /* [dsh-adapt] slots */
             ctx.slots.register(
               {
                 name: 'sidebar.right.pane.tab',
@@ -9607,7 +10386,9 @@ window.__ModuleLoader__.load({
 
       ctx.effect(
         () =>
+          /* [dsh-adapt] slots */
           ctx.slots.inject('sidebar.right.pane.tab.title', () =>
+            /* [dsh-adapt] slots */
             ctx.slots.register(
               {
                 name: 'sidebar.right.pane.tab.title',
@@ -9624,6 +10405,7 @@ window.__ModuleLoader__.load({
       /* 相机标签类型：和终端/网页共用右栏 dock，内容是同源 MJPEG。 */
       ctx.effect(
         () =>
+          /* [dsh-adapt] sidebarRight */
           ctx.sidebarRightTabs.register({
             id: CAMERA_TYPE_ID,
             kind: CAMERA_KIND,
@@ -9644,6 +10426,7 @@ window.__ModuleLoader__.load({
 
       ctx.effect(
         () =>
+          /* [dsh-adapt] sidebarRight */
           ctx.sidebarRight.registerCloseHandler(CAMERA_KIND, (sessionId, tab) => {
             forgetCameraTab(sessionId, tab.id)
           }),
@@ -9652,7 +10435,9 @@ window.__ModuleLoader__.load({
 
       ctx.effect(
         () =>
+          /* [dsh-adapt] slots */
           ctx.slots.inject('sidebar.right.pane.tab', () =>
+            /* [dsh-adapt] slots */
             ctx.slots.register(
               {
                 name: 'sidebar.right.pane.tab',
@@ -9660,6 +10445,7 @@ window.__ModuleLoader__.load({
                 locale: NS,
                 inject: (sessionId) => ({
                   sessionId,
+                  /* [dsh-adapt] sidebarRight */
                   closeTab: (key) => ctx.sidebarRight.close(key),
                 }),
               },
@@ -9671,7 +10457,9 @@ window.__ModuleLoader__.load({
 
       ctx.effect(
         () =>
+          /* [dsh-adapt] slots */
           ctx.slots.inject('sidebar.right.pane.tab.title', () =>
+            /* [dsh-adapt] slots */
             ctx.slots.register(
               {
                 name: 'sidebar.right.pane.tab.title',
@@ -9689,8 +10477,10 @@ window.__ModuleLoader__.load({
          因此保留自绘菜单作为兼容入口，避免替换宿主已有动作。 */
       ctx.effect(
         () =>
+          /* [dsh-adapt] slots */
           ctx.slots.inject('sidebar.right.tab.menu.item', () => {
             var registerAction = function (id, order, label, action) {
+              /* [dsh-adapt] slots */
               return ctx.slots.register(
                 { name: 'sidebar.right.tab.menu.item', id: id, order: order },
                 function TabMenuAction(props) {
@@ -9769,6 +10559,7 @@ window.__ModuleLoader__.load({
             }
             var failures = 0
             ids.forEach(function (id) {
+              /* [dsh-adapt] sidebarRight */
               try { ctx.sidebarRight.close(id) }
               catch (error) {
                 failures += 1
@@ -9778,6 +10569,10 @@ window.__ModuleLoader__.load({
             if (failures > 0) throw new Error(String(failures) + ' 个标签未能关闭，请重试')
           }
           return [
+            [
+              '关闭',
+              function () { closeTabs([tabId]) },
+            ],
             [
               '重命名',
               function () {
@@ -9811,6 +10606,7 @@ window.__ModuleLoader__.load({
               '向右分屏',
               function () {
                 try {
+                  /* [dsh-adapt] sidebarRight */
                   if (ctx.sidebarRight.split() === undefined) {
                     console.warn('[terminal-workbench] 分屏未生效：已达 2 块上限、当前面板不支持或会话未挂载')
                   }
@@ -9894,7 +10690,11 @@ window.__ModuleLoader__.load({
           }
           var tabId = tab.getAttribute('data-dockkit-tab')
           if (typeof tabId !== 'string' || tabId === '') return
+          /* preventDefault 只挡浏览器默认菜单，挡不住 dockkit 的 React onContextMenu
+             （它在冒泡阶段，会再弹一个原生菜单）——必须同时掐断传播，否则一次右键
+             弹两个面板。 */
           event.preventDefault()
+          event.stopPropagation()
           openMenu(tabId, event.clientX, event.clientY)
         }
 
@@ -9927,7 +10727,9 @@ window.__ModuleLoader__.load({
 
       /* 原生设置页分区：设置里出现「终端工作台」页签（宿主未声明槽位时安静跳过）。 */
       try {
+        /* [dsh-adapt] slots */
         ctx.slots.inject('settings.section', function () {
+          /* [dsh-adapt] slots */
           return ctx.slots.register(
             {
               name: 'settings.section',
@@ -10128,19 +10930,30 @@ window.__ModuleLoader__.load({
          这里提供卡片内容，避免它变成既无内容又挡住加号的死标签。 */
       ctx.effect(
         () =>
+          /* [dsh-adapt] slots */
           ctx.slots.inject('sidebar.right.tab.guide.entry', () =>
+            /* [dsh-adapt] slots */
             ctx.slots.register(
               {
                 name: 'sidebar.right.tab.guide.entry',
                 key: 'dsh-terminal-plus',
                 locale: NS,
                 inject: (sessionId) => (LAST_SESSION_ID = sessionId, {
+                  /* [dsh-adapt] shortcuts */
                   hooks: { shortcuts: ctx.shortcuts.catalog },
+                  sessionId: sessionId,
+                  /* [dsh-adapt] webTerminals */
+                  prepareTelnet: typeof ctx.webTerminals.prepareTelnet === 'function' ? (id, options, signal) => ctx.webTerminals.prepareTelnet(id, options, signal) : undefined,
+                  /* [dsh-adapt] webTerminals */
+                  revokeTelnet: typeof ctx.webTerminals.revokeTelnet === 'function' ? (id, ref) => ctx.webTerminals.revokeTelnet(id, ref) : undefined,
+                  /* [dsh-adapt] webTerminals */
                   loadShells: (signal) => ctx.webTerminals.launchShells(sessionId, signal),
                   selectShell: (path) => {
+                    /* [dsh-adapt] webTerminals */
                     ctx.webTerminals.selectShell(path)
                   },
                   closeTab: (id) => {
+                    /* [dsh-adapt] sidebarRight */
                     ctx.sidebarRight.close(id)
                   },
                 }),
@@ -10203,7 +11016,23 @@ window.__ModuleLoader__.load({
         }
       }
 
+      var connectionErrorState = react.useState('')
+      var connectionError = connectionErrorState[0]
+      var setConnectionError = connectionErrorState[1]
+      var terminalsForTelnet = service('webTerminals')
+      var telnetLaunch = useConnectionLaunch(undefined, selectedTerminalSession,
+        terminalsForTelnet && typeof terminalsForTelnet.prepareTelnet === 'function' ? function (id, options, signal) { return terminalsForTelnet.prepareTelnet(id, options, signal) } : undefined,
+        terminalsForTelnet && typeof terminalsForTelnet.revokeTelnet === 'function' ? function (id, ref) { return terminalsForTelnet.revokeTelnet(id, ref) } : undefined,
+        function (params, isActive) {
+          var right = service('sidebarRight')
+          if (!right || typeof right.openTab !== 'function') throw new Error('终端标签服务尚未就绪')
+          var result = right.openTab(KIND, { params: params })
+          if (isActive()) { setPos(null); setDraft(''); setWebDraft('') }
+          return result
+        }, setConnectionError)
+
       var close = function () {
+        telnetLaunch.cancel()
         setPos(null)
         setDraft("")
         setWebDraft("")
@@ -10213,10 +11042,20 @@ window.__ModuleLoader__.load({
       react.useEffect(
         function () {
           var onOpen = function (event) {
-            var command = event.detail && typeof event.detail.command === "string" ? event.detail.command : ""
-            if (command === "") return
-            var name = event.detail && typeof event.detail.name === "string" ? event.detail.name : ""
-            openTerminal(undefined, command, name)
+            telnetLaunch.cancel()
+            var detail = event.detail || {}
+            if ((detail.protocol === 'telnet' || detail.protocol === 'ssh') && typeof detail.bookmarkId === 'string') {
+              var mark = readSettings().bookmarks.find(function (item) { return item.id === detail.bookmarkId })
+              if (!mark) { setConnectionError('书签已不存在，请重新保存'); return }
+              var request = prepareBookmarkConnection(mark)
+              if (!request.ok) { setConnectionError(connectionNotice(request.errors)); return }
+              if (request.protocol !== detail.protocol) { setConnectionError('书签协议已改变，请重新连接'); return }
+              telnetLaunch.start(request)
+              return
+            }
+            if (detail.protocol === 'telnet' || detail.connectionRef !== undefined) { setConnectionError('安全Telnet连接引用无效，请从书签重新连接'); return }
+            if (typeof detail.shellPath === 'string') { setConnectionError('旧终端连接事件已拒绝，请从书签重新连接'); return }
+            setConnectionError('旧终端连接事件已拒绝，请从书签重新连接')
           }
           document.addEventListener("dsh-terminal-workbench:open-ssh", onOpen)
           return function () {
@@ -10243,7 +11082,7 @@ window.__ModuleLoader__.load({
               event.preventDefault()
               event.stopPropagation()
               if (posRef.current !== null) {
-                setPos(null)
+                close()
                 return
               }
               var rect = button.getBoundingClientRect()
@@ -10264,10 +11103,10 @@ window.__ModuleLoader__.load({
             if (posRef.current === null) return
             var box = boxRef.current
             if (box !== null && box.contains(target)) return
-            setPos(null)
+            close()
           }
           var onKey = function (event) {
-            if (event.key === "Escape") setPos(null)
+            if (event.key === "Escape") close()
           }
           document.addEventListener("pointerdown", onPointerDown, true)
           document.addEventListener("click", onClick, true)
@@ -10286,7 +11125,7 @@ window.__ModuleLoader__.load({
         function () {
           if (pos === null) return undefined
           var closeOnResize = function () {
-            setPos(null)
+            close()
           }
           window.addEventListener('resize', closeOnResize)
           return function () {
@@ -10328,9 +11167,14 @@ window.__ModuleLoader__.load({
       )
 
       var openTerminal = function (shellPath, initialInput, title) {
+        telnetLaunch.cancel()
+        if (__twbConnectionPolicy.isTelnetDescriptor(shellPath)) { setConnectionError('旧Telnet连接已失效，请从书签重新连接'); return }
+        var errors = __twbConnectionPolicy.shellRequestErrors(shellPath)
+        if (Object.keys(errors).length > 0) { setConnectionError(connectionNotice(errors)); return }
+        setConnectionError('')
         var right = service("sidebarRight")
         if (right === undefined || typeof right.openTab !== "function") return
-        if (shellPath !== undefined) {
+        if (__twbConnectionPolicy.shouldSelectShell(shellPath)) {
           var terminals = service("webTerminals")
           if (terminals !== undefined && typeof terminals.selectShell === "function") terminals.selectShell(shellPath)
         }
@@ -10400,7 +11244,10 @@ window.__ModuleLoader__.load({
           collapsedGroups: collapsedGroups,
           emptyText: draft.trim() === '' ? '在设置里添加书签' : '没有匹配的书签',
           onOpen: function (mark) {
-            openTerminal(undefined, sshCommand(mark), mark.name || bookmarkTarget(mark))
+            telnetLaunch.cancel()
+            var request = prepareBookmarkConnection(mark)
+            if (!request.ok) { setConnectionError(connectionNotice(request.errors)); return }
+            telnetLaunch.start(request)
           },
         })
       }
@@ -10411,6 +11258,7 @@ window.__ModuleLoader__.load({
         style: { left: pos.left + "px", top: pos.top + "px", width: POPOVER_WIDTH + "px" },
         children: [
           jsx("div", { className: "wb-pop-title", children: "新建终端" }),
+          connectionError ? jsx('div', { role: 'alert', children: connectionError }) : null,
           jsx("input", {
             className: "wb-pop-input",
             autoFocus: true,
@@ -10490,32 +11338,33 @@ window.__ModuleLoader__.load({
           jsx("div", { className: "wb-pop-section", children: "最近连接" }),
           recent.length === 0
             ? jsx("div", { className: "wb-pop-empty", children: "还没有记录" })
-            : jsxs(
-                "div",
-                {
-                  children: recent.map(function (item) {
-                    return jsxs(
-                      "button",
-                      {
-                        className: "wb-pop-item",
-                        title: item.command,
-                        onClick: function () {
-                          openTerminal(undefined, item.command, item.label)
+            : jsxs("div", {
+                className: "wb-pop-recent",
+                children: [
+                  jsx("div", {
+                    children: recent.map(function (item) {
+                      return jsxs(
+                        "button",
+                        {
+                          className: "wb-pop-item",
+                          title: item.command,
+                          onClick: function () {
+                            openTerminal(undefined, item.command, item.label)
+                          },
+                          children: [
+                            jsx("span", {
+                              className: "wb-pop-dot",
+                              style: { background: dotColor(item.command) },
+                            }),
+                            jsx("span", { className: "wb-pop-text", children: recentLabelOf(item) }),
+                          ],
                         },
-                        children: [
-                          jsx("span", {
-                            className: "wb-pop-dot",
-                            style: { background: dotColor(item.command) },
-                          }),
-                          jsx("span", { className: "wb-pop-text", children: recentLabelOf(item) }),
-                        ],
-                      },
-                      item.command
-                    )
+                        item.command
+                      )
+                    }),
                   }),
-                },
-                {}
-              ),
+                ],
+              }),
           recent.length === 0 ? null : jsx("button", {
             type: "button",
             className: "wb-recent-clear",
@@ -10523,7 +11372,7 @@ window.__ModuleLoader__.load({
             children: "清除最近连接",
           }),
           jsx("div", { className: "wb-pop-section", children: "SSH 书签" }),
-          bookmarkSection(),
+          jsxs("div", { className: "wb-pop-bookmarks", children: [bookmarkSection()] }),
           jsx("div", { className: "wb-pop-section", children: "面板" }),
           jsxs("button", {
             className: "wb-pop-item",
@@ -11500,6 +12349,7 @@ window.__ModuleLoader__.load({
               后到的面板再声明 sidebar/main/rightbar 会撞成重复声明。
            3. 走 `ctx.slots.register` 而不是等 `ctx.inject`：root 由 ui-layout
               声明，而它已被本插件禁用，等它会把整条客户端条目卡成 pending→failed。 */
+        /* [dsh-adapt] slots */
         dispose = ctx.slots.register(
           {
             name: "root",
@@ -11518,6 +12368,7 @@ window.__ModuleLoader__.load({
          注意这里绝不能再让异常逃出 apply —— 装配期抛出会把整条客户端条目
          判成 failed，连带所有依赖 layout 的插件一起 pending。 */
       try {
+        /* [dsh-adapt] slots */
         var entries = ctx.slots.entries("root");
         if (entries.length > 1) {
           takeDown();
@@ -11574,6 +12425,7 @@ window.__ModuleLoader__.load({
 
       ctx.effect(
         function () {
+          /* [dsh-adapt] locale */
           return ctx.locale.register("shortcuts.layout", {
             zh: { toggle: "展开／收起左侧栏" },
             en: { toggle: "Toggle left sidebar" }
@@ -11582,6 +12434,7 @@ window.__ModuleLoader__.load({
         "workbench-layout: locale"
       );
 
+      /* [dsh-adapt] locale */
       var t = ctx.locale.bind("shortcuts.layout");
 
       ctx.effect(
@@ -11601,6 +12454,7 @@ window.__ModuleLoader__.load({
           var layout = new LayoutController(
             instance.actions,
             function (id) {
+              /* [dsh-adapt] slots */
               return ctx.slots.entries("main").some(function (entry) {
                 return entry.options.key === id;
               });
@@ -11615,8 +12469,10 @@ window.__ModuleLoader__.load({
             }
           );
 
+          /* [dsh-adapt] slots */
           var disposePanelInfo = ctx.slots.provideRoot({ hooks: { panelInfo: layout.panelInfo } });
           var disposeService = ctx.reflect.provide("layout", layout);
+          /* [dsh-adapt] slots */
           var disposeRegistration = ctx.slots.register(
             {
               name: "root",
@@ -11639,6 +12495,7 @@ window.__ModuleLoader__.load({
              发早了会掩盖"布局其实没挂上"的失败（v0.6.1 之前就在入口处发）。 */
           reportBoot();
 
+          /* [dsh-adapt] shortcuts */
           var disposeShortcut = ctx.shortcuts.register({
             id: "sidebar.left.toggle",
             label: function () {
@@ -11811,6 +12668,12 @@ window.__ModuleLoader__.load({
       } catch (error) {
         console.warn("[terminal-workbench] 书签文件同步失败（继续用本地设置）：", error);
       }
+      /* 快捷命令种子文件同样先并进来（与书签同机制）。 */
+      try {
+        void syncFileQuickCommands()
+      } catch (error) {
+        console.warn("[terminal-workbench] 快捷命令同步失败（继续用本地设置）：", error);
+      }
       /* 老相机书签补来源链接，并把归属对齐到当前 SSH 书签。 */
       try {
         syncCameraTerminalOwners()
@@ -11850,6 +12713,8 @@ window.__ModuleLoader__.load({
       }, 5000);
     }
 
+    exports.__twbSettings = { Body: SettingsBody, read: readSettings, write: writeSettings, publicBookmark: publicBookmark, syncFileBookmarks: syncFileBookmarks, syncFileQuickCommands: syncFileQuickCommands };
+    exports.__twbConnections = { Guide: TerminalGuide, AddPopover: AddPopover, prepare: prepareBookmarkConnection, connectSettings: connectSettingsBookmark, Pane: TerminalPaneRoot };
     exports.apply = apply;
     exports.inject = inject;
     /* 测试缝：三栏宽度与整帧网格是纯算术，全屏是否真的改布局直接在这里验。 */
@@ -11990,4 +12855,4 @@ window.__ModuleLoader__.load({
     return module.exports;
   },
 });
-/* chunk-rev: terminal=67299e3dc036 fs-panel=ef37b3e0a4ac */
+/* chunk-rev: terminal=d441661826f3 fs-panel=ef37b3e0a4ac */

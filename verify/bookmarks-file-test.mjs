@@ -110,7 +110,7 @@ definition.factory(requireStub)
 const seam = sandbox.window.__dshTerminalWorkbenchBookmarks
 assert.ok(seam, 'client.js 应暴露 __dshTerminalWorkbenchBookmarks 测试缝')
 
-const SETTINGS_KEY = 'dsh-terminal-workbench.settings'
+const SETTINGS_KEY = 'dsh-terminal-workbench.settings.v2'
 const SEEN_KEY = 'dsh-terminal-workbench.file-bookmarks-seen'
 
 function reset() {
@@ -118,7 +118,7 @@ function reset() {
   writes.length = 0
 }
 function setSettings(settings) {
-  store.set(SETTINGS_KEY, JSON.stringify(settings))
+  store.set(SETTINGS_KEY, JSON.stringify({ ...settings, version: 2 }))
 }
 function getSettings() {
   return JSON.parse(store.get(SETTINGS_KEY))
@@ -258,6 +258,96 @@ test('文件不存在（404）时跳过', async () => {
 })
 
 /* ------------------------------------------------------------------ */
+
+
+/* 0.2.2 无托管时，文件密码只补已有且唯一对应的连接。 */
+const passwordFileMark = { id: 'password-source', host: '10.8.0.1', port: 22, user: 'ubuntu', auth: 'password', password: 'fake-test-password', name: '文件名称' }
+const passwordLocalMark = { id: 'password-local', host: '10.8.0.1', port: 22, user: 'ubuntu', auth: 'password', name: '用户名称', description: '保留说明' }
+function passwordFixture(local = [passwordLocalMark], source = [passwordFileMark]) {
+  reset()
+  setSettings({ bookmarks: local, bookmarkGroups: [{ id: 'default', name: '默认分组' }] })
+  mockFetch(JSON.stringify({ bookmarks: source }))
+}
+
+test('唯一匹配只补密码，保留名字、分组及其他字段', async () => {
+  passwordFixture()
+  assert.equal(await seam.sync(), true)
+  assert.deepEqual(getSettings().bookmarks, [{ ...passwordLocalMark, password: passwordFileMark.password }])
+  assert.equal(store.get(SEEN_KEY).includes(passwordFileMark.password), false)
+})
+
+test('已有密码不被文件替换', async () => {
+  passwordFixture([{ ...passwordLocalMark, password: 'existing-password' }])
+  assert.equal(await seam.sync(), false)
+  assert.equal(getSettings().bookmarks[0].password, 'existing-password')
+})
+
+test('重复刷新幂等，用户清空密码后不重新填入', async () => {
+  passwordFixture()
+  await seam.sync()
+  const count = settingsWrites()
+  assert.equal(await seam.sync(), false)
+  assert.equal(settingsWrites(), count)
+  setSettings({ ...getSettings(), bookmarks: [passwordLocalMark] })
+  assert.equal(await seam.sync(), false)
+  assert.equal(getSettings().bookmarks[0].password, undefined)
+})
+
+test('主机、用户名、端口、协议任一不同都不补密码', async () => {
+  for (const patch of [{ host: '10.8.0.2' }, { user: 'root' }, { port: 2222 }, { protocol: 'telnet' }]) {
+    passwordFixture([{ ...passwordLocalMark, ...patch }])
+    assert.equal(await seam.sync(), false)
+    assert.equal(getSettings().bookmarks[0].password, undefined)
+  }
+})
+
+test('本地重复连接或文件重复连接均不猜测', async () => {
+  passwordFixture([passwordLocalMark, { ...passwordLocalMark, id: 'duplicate' }])
+  assert.equal(await seam.sync(), false)
+  assert.ok(getSettings().bookmarks.every(mark => !mark.password))
+  passwordFixture([passwordLocalMark], [passwordFileMark, { ...passwordFileMark, id: 'duplicate-source' }])
+  assert.equal(await seam.sync(), false)
+  assert.equal(getSettings().bookmarks[0].password, undefined)
+})
+
+test('不为带密码的文件条目新增已删除或不存在的连接', async () => {
+  passwordFixture([])
+  assert.equal(await seam.sync(), false)
+  assert.equal(getSettings().bookmarks.length, 0)
+})
+
+test('代理、密钥或已有托管凭据连接不改认证', async () => {
+  for (const patch of [{ auth: 'agent' }, { auth: 'key' }, { credentialRef: 'existing-ref' }]) {
+    passwordFixture([{ ...passwordLocalMark, ...patch }])
+    assert.equal(await seam.sync(), false)
+    assert.deepEqual(getSettings().bookmarks, [{ ...passwordLocalMark, ...patch }])
+  }
+})
+
+test('非法密码不写入设置', async () => {
+  for (const password of ['bad\npassword', 'bad\0password', 'x'.repeat(4097)]) {
+    passwordFixture([passwordLocalMark], [{ ...passwordFileMark, password }])
+    assert.equal(await seam.sync(), false)
+    assert.equal(getSettings().bookmarks[0].password, undefined)
+  }
+})
+
+test('设置写入失败不标记成功，下次同步可以重试', async () => {
+  passwordFixture()
+  const originalSet = localStorage.setItem
+  localStorage.setItem = function (key, value) {
+    if (key === SETTINGS_KEY) throw new Error('simulated storage failure')
+    return originalSet.call(this, key, value)
+  }
+  try {
+    assert.equal(await seam.sync(), false)
+    assert.equal(store.has(SEEN_KEY), false)
+  } finally {
+    localStorage.setItem = originalSet
+  }
+  assert.equal(await seam.sync(), true)
+  assert.equal(getSettings().bookmarks[0].password, passwordFileMark.password)
+})
 
 await run()
 
