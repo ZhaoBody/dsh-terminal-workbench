@@ -12,6 +12,7 @@
 | 书签合并 | `client.js` `syncFileBookmarks` | 文件 → localStorage 合并（按 id 去重；带密码书签在 0.2.2+ 直接进本地存储） |
 | 书签存储 | `client.js` `writeSettings` / `readSettings` | localStorage 权威 + 写回 Host（PUT） |
 | 书签 CRUD | `lib/index.js` `/__dsh-terminal-workbench/bookmarks` | GET/POST/PATCH/DELETE/PUT，原子写盘 |
+| 文件面板连接 | `lib/fs-api.js` `/fs/connect` + `remote-fs.js` ConnectionPool | 插件自有 SSH 连接池，不依赖 dsh 托管 |
 | SSH 命令构造 | `client.js` `sshCommand` / `askpassBootstrap` | 纯字符串：keepalive / -J / -L / askpass（/dev/shm） |
 | 连接记录 | `client.js` `rememberRecent` / `readRecent` | localStorage |
 | 快捷命令种子 | `lib/index.js` `/__dsh-terminal-workbench/quick-commands` + `client.js syncFileQuickCommands` | quick-commands.json 读写/合并（与书签同机制） |
@@ -50,7 +51,7 @@
 
 ## 已知 0.2.2 限制
 
-- 文件面板（SFTP）不可用：`registerConnectionProfile` 已移除，点击时明确提示「当前 dsh 版本不支持 SSH 文件面板」。
+- 文件面板（SFTP）：改走插件自有的 `/fs/connect`（宿主内存登记，不依赖 dsh 连接托管），SFTP 仍可用；需要书签带密码（勾「记住密码」）或私钥认证——agent 认证在服务器上通常不可用。
 - 自动重连：密钥书签全自动；密码书签走 askpass（密码写 `/dev/shm` 内存盘，base64 注入）自动喂给 ssh。
 - 凭据迁移 UI 已隐藏（0.2.2 无宿主托管可迁）；「记住密码」= 明文存浏览器 localStorage。
 

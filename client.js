@@ -7779,16 +7779,41 @@ window.__ModuleLoader__.load({
               title: t('fs.toggle'),
               onClick: async function () {
                  if (fsOpen) { setFsOpen(false); return }
-                 /* dsh 0.2.2+ 移除了宿主连接托管（registerConnectionProfile 等），
-                    SSH 文件面板无法建立 SFTP 通道；给出明确提示而不是误导用户迁移。 */
-                 if (!credentialServiceAvailable()) { window.alert('当前 dsh 版本不支持 SSH 文件面板（宿主连接托管已移除）'); return }
-                 if (!ssh.bookmark.profileId && !ssh.bookmark.credentialRef) { window.alert('请先迁移此书签凭据后打开文件面板'); return }
+                 /* 文件面板连接登记走插件自己的 /fs/connect（宿主内存，两参旧字面
+                    登记）：dsh 0.2.2 移除了宿主连接托管（registerConnectionProfile），
+                    这条路径不依赖它，SFTP 仍然可用。 */
+                 var mark = ssh.bookmark || {}
+                 var markAuth = mark.auth === 'password' ? 'password' : mark.auth === 'key' ? 'key' : 'agent'
+                 if (markAuth === 'password' && (typeof mark.password !== 'string' || mark.password === '')) {
+                   window.alert('文件面板需要密码：请编辑此书签，填入密码并勾选「记住密码」后再打开')
+                   return
+                 }
+                 if (markAuth === 'agent') {
+                   window.alert('文件面板需要密码或私钥认证：请编辑此书签，改用「密码」并记住密码，或改用「私钥证书」')
+                   return
+                 }
                  try {
-                   var client = credentialClient()
-                   if (!client || typeof client.registerConnectionProfile !== 'function') throw new Error('unavailable')
-                   await client.registerConnectionProfile(props.sessionId, { alias: fsAlias, profileId: ssh.bookmark.profileId || ssh.bookmark.id, revision: ssh.bookmark.revision })
+                   var fsBody = {
+                     alias: fsAlias,
+                     host: String(mark.host || ''),
+                     port: Number(mark.port) || 22,
+                     username: String(mark.user || mark.username || ''),
+                     auth: markAuth,
+                   }
+                   if (markAuth === 'password') fsBody.password = String(mark.password)
+                   if (markAuth === 'key' && typeof mark.keyPath === 'string' && mark.keyPath !== '') fsBody.keyPath = mark.keyPath
+                   var response = await fetch('/__dsh-terminal-workbench/fs/connect', {
+                     method: 'POST',
+                     headers: { 'content-type': 'application/json' },
+                     body: JSON.stringify(fsBody),
+                   })
+                   var payload = null
+                   try { payload = await response.json() } catch (error) { payload = null }
+                   if (!payload || payload.ok !== true) throw new Error(payload !== null && payload.error !== undefined ? payload.error : '登记连接失败')
                    setFsOpen(true)
-                 } catch (error) { flash('文件连接失败，请检查凭据或重新迁移书签', 'error') }
+                 } catch (error) {
+                   flash('文件连接失败：' + (error && error.message ? error.message : '未知错误'), 'error')
+                 }
                },
               children: t('fs.toggle'),
             })
