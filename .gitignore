@@ -6,6 +6,9 @@ node_modules/
 # 备份与打包产物（可随时从当前树重建）
 *.bak
 *.bak-*
+*.before-*
+*.fixed-*
+.backups/
 *.orig
 *.rej
 *.tmp
